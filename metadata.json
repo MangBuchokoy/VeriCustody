@@ -1,0 +1,8 @@
+{
+  "name": "VeriCustody",
+  "description": "Single-Office QR + PNPKI Document Verification & Chain-of-Custody Portal for Philippine Government Offices",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
