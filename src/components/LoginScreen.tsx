@@ -24,6 +24,29 @@ interface LoginScreenProps {
   onOpenPublicVerify: () => void;
 }
 
+const DEMO_ACCOUNTS = [
+  {
+    email: 'admin@office.gov.ph',
+    label: 'Super Admin (OD)',
+    subtitle: 'Full Agency Control',
+  },
+  {
+    email: 'head.fbd@office.gov.ph',
+    label: 'Unit Admin (FBD)',
+    subtitle: 'Finance & Budget Div.',
+  },
+  {
+    email: 'records@office.gov.ph',
+    label: 'Unit Clerk (RCU)',
+    subtitle: 'Records & Comm. Unit',
+  },
+  {
+    email: 'clerk.od@office.gov.ph',
+    label: 'Unit Clerk (OD)',
+    subtitle: 'Office of the Director',
+  },
+];
+
 export function LoginScreen({
   officeSettings,
   notice,
@@ -70,10 +93,10 @@ export function LoginScreen({
     }
   }
 
-  function handleDemoLogin(role: UserRole) {
+  function handleDemoEmailLogin(demoEmail: string) {
     setError('');
     try {
-      const session = authService.demoLogin(role);
+      const session = authService.demoLoginByEmail(demoEmail);
       onLoginSuccess(session);
     } catch (err) {
       setError(
@@ -251,36 +274,30 @@ export function LoginScreen({
             </form>
           )}
 
-          {/* One-Click Demo Login Pills */}
+          {/* One-Click Multi-Unit Demo Login */}
           <div className="pt-4 border-t border-slate-200 space-y-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              One-Click Demo Login
+              One-Click Multi-Division Demo Login
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('ADMIN')}
-                className="flex flex-col items-start px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-left transition-colors cursor-pointer"
-              >
-                <span className="text-xs font-bold text-slate-900">
-                  Admin Demo Login
-                </span>
-                <span className="text-[11px] font-mono text-slate-600 truncate w-full mt-0.5">
-                  admin@agency.example.gov.ph
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('STAFF')}
-                className="flex flex-col items-start px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-left transition-colors cursor-pointer"
-              >
-                <span className="text-xs font-bold text-slate-900">
-                  Encoder Staff Demo
-                </span>
-                <span className="text-[11px] font-mono text-slate-600 truncate w-full mt-0.5">
-                  encoder@agency.example.gov.ph
-                </span>
-              </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {DEMO_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  onClick={() => handleDemoEmailLogin(acc.email)}
+                  className="flex flex-col items-start px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-left transition-colors cursor-pointer"
+                >
+                  <span className="text-xs font-bold text-slate-900">
+                    {acc.label}
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-600 truncate w-full mt-0.5">
+                    {acc.email}
+                  </span>
+                  <span className="text-[10px] text-slate-500 truncate w-full">
+                    {acc.subtitle}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
         </div>

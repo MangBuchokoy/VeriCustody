@@ -1,231 +1,307 @@
 # VeriCustody
 
-**QR + PNPKI Document Verification & Chain-of-Custody Portal for Philippine Government Offices**
+**Dual-Mode QR + PNPKI Document Verification & Chain-of-Custody Portal for Philippine Government Offices**
 
-VeriCustody bridges Philippine National Public Key Infrastructure (PNPKI) digital signatures with physical and hybrid document routing. Records personnel stamp a tamper-evident QR verification seal onto draft PDFs *before* external `.p12` signing, inspect cryptographic signatures directly in the browser, record an append-only chain-of-custody ledger, and provide zero-login smartphone QR verification for recipients and auditors—aligned with **R.A. 8792** (Electronic Commerce Act) and **R.A. 10173** (Data Privacy Act).
-
----
-
-## The Problem to Be Solved
-
-Public-sector offices routinely operate in a hybrid paper-and-digital workflow where official memoranda, clearances, resolutions, and endorsements are drafted digitally, signed with PNPKI certificates, printed or transmitted across units, and logged manually in physical receiving notebooks. This creates five recurring operational gaps:
-
-1. **Lost Cryptographic Trust Once Printed or Forwarded:** A printed or re-scanned PDF strips away digital signature metadata, leaving external recipients and auditors with no fast way to tell whether a document is authentic or altered.
-2. **Post-Signing QR Stamping Invalidates Signatures:** Adding a QR code *after* a signatory applies a PNPKI `.p12` certificate modifies the PDF bytes and immediately breaks the PKCS#7 `/ByteRange` signature digest.
-3. **Privacy Exposure on Confidential Documents:** Public QR verification links on restricted or confidential records risk exposing sensitive titles, signatories, or audit details to anyone who scans the page unless access is gated.
-4. **Fragmented Physical Receiving Logbooks:** Routing accountability is scattered across handwritten receiving slips, making handoff timelines slow to audit and prone to undocumented edits.
-5. **Internal Staff Metadata Leakage:** Public verification views often over-expose internal encoder emails, user IDs, or long cryptographic hex strings that clutter mobile screens and violate least-privilege data minimization.
+VeriCustody is a **System Documentation & Role-Based Office User Manual** and operational web portal designed for Philippine government records offices, division chiefs, signatories, liaison messengers, and auditors. It bridges **Philippine National Public Key Infrastructure (PNPKI)** digital signatures with physical and hybrid document routing across two seamless deployment modes: standalone **Single-Office Mode** (default) and multi-division **Whole-Agency Mode**.
 
 ---
 
-## Why This Works
+## Table of Contents
 
-VeriCustody solves these constraints through workflow order and deliberate separation of concerns:
-
-- **Seal Before Signing (Cryptographically Sound Order):** VeriCustody embeds the QR verification footer, tracking ID, and optional PIN notice onto the draft PDF in Stage 2 *before* the signatory applies their PNPKI certificate externally. The signatory's `.p12` signature in Stage 3 therefore covers both the document body and the QR seal itself.
-- **Browser-Native PDF & PKCS#7 Processing:** PDF stamping (`pdf-lib`, `qrcode`) and PKCS#7 `/ByteRange` + `/Contents` X.509 certificate inspection (`node-forge`, Web Crypto SHA-256) run directly in the client browser without sending sensitive `.p12` private keys or unsigned documents to third-party signing servers.
-- **Zero-Login Public Verification with Strict Privacy Controls:** Anyone scanning a QR code on a smartphone lands directly on `#/verify/[tracking_id]` without creating an account. For `PIN_PROTECTED` records, all sensitive metadata (title, signatory, serial number, SHA-256 hash, and custody timeline) remains redacted behind a 6-digit PIN gate. Long certificate serials and 64-character SHA-256 digests sit inside a collapsible **"Cryptographic & Audit Details"** drawer, and internal staff emails (`created_by` / `logged_by`) are stripped from the public timeline in favor of unit-level attribution (`Logged by <Office>`).
-- **Append-Only Chain-of-Custody with Correction Notes:** Once a signed PDF is verified, the cryptographic record is locked (`VERIFIED_ACTIVE`), and subsequent receiving/routing events are recorded as immutable custody entries with optional receiving logbook photo proof and formal correction notes rather than silent overwrites.
-- **Pluggable Persistence Boundary:** Metadata and document blobs are abstracted behind `src/services/storageService.ts` (`localStorage` + `IndexedDB` out-of-the-box for zero-backend evaluation, ready to swap to Supabase, Cloud SQL, or object storage for multi-device production deployments).
+1. [Project Overview & Legal Compliance](#1-project-overview--legal-compliance)
+2. [Complete System Functionalities Reference](#2-complete-system-functionalities-reference)
+3. [Step-by-Step Office User Manual (Role-Based Workflows)](#3-step-by-step-office-user-manual-role-based-workflows)
+4. [Sandbox Quick-Start & Demo Credentials Table](#4-sandbox-quick-start--demo-credentials-table)
+5. [Technical Architecture & Production Deployment Notes](#5-technical-architecture--production-deployment-notes)
 
 ---
 
-## Its Significance
+## 1. Project Overview & Legal Compliance
 
-- **Operationalizes R.A. 8792 & R.A. 10173:** Combines verifiable PNPKI electronic signatures (R.A. 8792) with data-minimization safeguards, PIN-gated confidential disclosures, and unit-only public attribution (R.A. 10173).
-- **Eliminates Verification Friction:** External agencies, citizens, and auditors verify authenticity and download the original signed PDF in seconds by scanning a QR code—no portal registration required.
-- **Enforces Single-Office Accountability:** Every draft creation, signed PDF upload, custody handoff, correction note, and access-list change is attributed to an authenticated office account (`ADMIN` or `STAFF`) and surfaced in an office-wide Audit & Correction Log.
-- **Preserves Existing Signing Habits:** Signatories continue signing PDFs using their standard government-issued PNPKI `.p12` workflow (e.g., Adobe Acrobat or desktop signing tools); VeriCustody validates the resulting signed PDF rather than forcing a proprietary key-custody model.
+### System Summary
 
----
+**VeriCustody** combines client-side PDF QR seal stamping, in-browser PKCS#7 / X.509 cryptographic signature verification, printable physical routing stickers, real-time global document search, and an immutable chain-of-custody ledger into one portal:
 
-## How AI & Workflow Design Reduce Government Red Tape
+- **Single-Office Mode (Default):** Enables a single originating unit (e.g., Records & Communications Unit) to register digital drafts or hardcopy vouchers, verify PNPKI signatures, print QR routing stickers, and manually encode outgoing/incoming handoffs with wet-ink logbook photos—even when recipient offices do not have accounts.
+- **Whole-Agency Mode:** Expands the same portal into a multi-division routing platform featuring a relational Organizational Chart, **two-way digital receipt acknowledgment** (`Acknowledge Official Receipt`), `AGENCY_INTERNAL` privacy gates, split division queues, and per-division **Bottleneck Analytics** (`dwellTimeCalculator.ts`).
 
-Bureaucratic delays in government offices rarely happen because rules exist—they happen because staff spend hours manually reading long routing histories, retyping endorsement remarks, chasing missing attachments, and verifying whether a document is genuine before acting on it. VeriCustody combines deterministic cryptographic verification with targeted AI assistance to cut friction without sacrificing public accountability.
+### Core Problem Solved
 
-### Built Into VeriCustody Today: AI Document & Custody Brief
-Inside the Document Workspace (`POST /api/ai/analyze-document`), records personnel can generate a structured **AI Document & Custody Brief** or ask direct questions about any record's history using a built-in deterministic compliance analyzer (with optional OpenAI-compatible or local LLM endpoint support):
-- **Instant Executive Context:** Summarizes the document status, assigned Person in Charge, and multi-office handoff history in 2–3 sentences so incoming officers do not have to piece together paper folders or long email threads.
-- **Automated R.A. 8792 & R.A. 10173 Sanity Check:** Flags whether PNPKI verification and PIN-protection rules align with the document's sensitivity before release.
-- **Next Recommended Action & One-Click Routing Remark:** Proposes the next concrete step and drafts a formal transmittal remark ready to paste into the Chain-of-Custody ledger—saving clerical drafting time while keeping a **human-in-the-loop** (AI never writes to the official custody log automatically).
+Government agencies routinely struggle with hybrid paper-and-digital workflows where digitally signed documents lose cryptographic proof once printed, post-signing QR stamping invalidates `.p12` signatures, paper logbooks cannot be searched quickly, and multi-office systems fail to launch because every division must onboard on Day 1.
 
-### Practical AI Ideas to Cut Government Red Tape Further
-VeriCustody's architecture provides a clean foundation for additional low-risk, high-impact public-sector automation:
-1. **Zero-Re-Encoding Intake (Draft PDF Pre-Fill):** Automatically extract title, reference/control number, document type, and signatory name when a staff member uploads a draft PDF in Stage 1, eliminating repetitive manual typing at the receiving desk.
-2. **R.A. 11032 (Ease of Doing Business) SLA & Bottleneck Alerts:** Track how long a record sits in `DRAFT_STAMPED` or `IN_TRANSIT` and use AI summaries to highlight stalled endorsements before statutory processing deadlines (3–7–20 working days) lapse.
-3. **Pre-Dispatch Completeness & Compliance Triage:** Check draft endorsements against office checklists (missing signatory designation, missing attachments, or incorrect privacy classification) *before* routing so documents are not bounced back across divisions weeks later.
-4. **Receiving Logbook Photo OCR-to-Ledger:** Parse uploaded physical receiving logbook photos (`receiving officer`, `date/time`, `unit stamp`) into pre-filled Stage 4 custody form fields for one-click staff confirmation.
-5. **Plain-Language Citizen Status Summaries (English / Filipino):** Translate technical custody statuses and verification results into clear, citizen-friendly updates on public-facing notices without exposing internal office emails or restricted fields.
-6. **Smart Unit Routing Suggestions:** Recommend the right recipient division and Person in Charge based on historical routing patterns for similar document categories, preventing misrouted memoranda.
+VeriCustody solves both adoption and auditability:
+- **Zero-Dependency Launch:** A single office can deploy immediately in **Single-Office Mode** with full public QR verification and physical tracking—requiring zero accounts from external offices.
+- **Seamless Whole-Agency Scale-Up:** When other divisions are ready, a `SUPER_ADMIN` flips **System Architecture Mode** to **Whole-Agency Mode** in `#/dashboard/admin`, activating inter-division handshakes and live dwell-time bottleneck telemetry without migrating records or changing QR URLs.
+
+### Regulatory Alignment
+
+| Legal / Audit Framework | How VeriCustody Operationalizes Compliance |
+| :--- | :--- |
+| **R.A. 8792 (Electronic Commerce Act of 2000)** | Verifies DICT-issued PNPKI digital signatures directly in-browser by inspecting PDF `/ByteRange` integrity and PKCS#7 `/Contents` X.509 certificates, confirming the document has not been altered after signing. |
+| **R.A. 10173 (Data Privacy Act of 2012)** | Enforces data minimization via three visibility tiers (`PUBLIC`, 6-digit `PIN_PROTECTED`, and `AGENCY_INTERNAL`), 5-attempt / 15-minute PIN brute-force lockout protection, and unit-only public attribution (masking internal staff emails on `#/verify/[tracking_id]`). |
+| **R.A. 11032 (Ease of Doing Business & Efficient Government Service Delivery Act)** | Automatically calculates document dwell time from the latest Chain-of-Custody timestamp, flags overdue items against configurable SLA thresholds (default 48h / 72h), and highlights division bottlenecks. |
+| **ISO 9001 QMS & COA Audit Readiness** | Maintains an append-only Chain-of-Custody ledger with formal **Add Correction Note** annotations (no silent deletions), full revision lineage (`-R1`, `-R2`), anonymized external scan logs, and one-click CSV & A4 landscape PDF **Master Log Exports**. |
 
 ---
 
-## Key Features & Functionality
+## 2. Complete System Functionalities Reference
 
-### 1. Strict 5-Stage Document Lifecycle
-- **Stage 1 — Draft Registration:** Register document title, control/reference number, category, issuing office, designated signatory, assigned Person in Charge, and privacy mode (`PUBLIC` or `PIN_PROTECTED` with a generated 6-digit PIN).
-- **Stage 2 — Client-Side QR & Seal Stamping:** Automatically generates a unique tracking ID (`DOC-YYYY-XXXXX`) and stamps a clean verification footer—containing the QR code, tracking URL, office micro-label, and optional PIN prompt—onto every page of the uploaded draft PDF (or generates a formatted official sample PDF).
-- **Stage 3 — PNPKI Signature Inspection & Verification Lock:** Parses uploaded signed PDFs in-browser to extract `/ByteRange`, PKCS#7 `/Contents`, X.509 signatory Common Name, certificate serial number, signing timestamp, and SHA-256 document hash. Includes a built-in **Test Mode PKCS#7 Simulator** for QA/demo workflows. Transitioning to `VERIFIED_ACTIVE` locks the signed PDF and cryptographic metadata.
-- **Stage 4 — Append-Only Chain-of-Custody & AI Brief:** Records sequential handoffs (`IN_TRANSIT`, `RECEIVED`, `ARCHIVED`, etc.) with recipient office, receiving officer, remarks, and uploaded receiving logbook photo proofs. Supports append-only **Custody Correction Notes** and a server-side **AI Document & Custody Brief** (`POST /api/ai/analyze-document`).
-- **Stage 5 — Public QR Verification (`#/verify/[tracking_id]`):** Mobile-first public verification card displaying Verified Status, Signatory Name, Issuing Office, Signing Timestamp, downloadable original signed PDF, and the sanitized Chain-of-Custody timeline.
+### A. Cryptographic & QR Engine
 
-### 2. Mobile Privacy & Data-Minimization Safeguards
-- **PIN Gate Redaction:** Before unlocking a `PIN_PROTECTED` document, the public route displays only the Tracking ID and a 6-digit PIN prompt—hiding the document title, signatory name, certificate serial number, SHA-256 hash, custody timeline, and PDF download.
-- **Collapsible Cryptographic Drawer:** Serial numbers and 64-character SHA-256 digests are tucked inside a collapsible **"Cryptographic & Audit Details"** accordion with one-click copy buttons so smartphone screens stay uncluttered.
-- **Unit-Only Public Attribution:** Staff emails (`created_by`, `logged_by`) remain visible inside the authenticated Staff Portal and Admin Audit Log, while the public timeline renders only office-level attribution (e.g., `Logged by Government Office — Document Control`).
+| Capability | Implementation & Operational Behavior |
+| :--- | :--- |
+| **Pre-Signing QR Footer Stamping** | Uses `pdf-lib` and `qrcode` (`src/lib/pdfQrStamper.ts`) in the browser to embed the QR matrix, `DOC-YYYY-XXXXX` Tracking ID, verification URL, office micro-label, and optional PIN prompt onto Page 1 or all pages *before* external `.p12` signing. |
+| **Strict Lifecycle Sequence** | Enforces *Draft Registration → QR Footer Stamping → External PNPKI `.p12` Signing → Signed PDF Upload & Verification Lock* (`src/lib/lifecycle.ts`), preventing post-signing byte modifications that would break PKCS#7 digests. |
+| **In-Browser PKCS#7 / X.509 Inspection** | Parses `/ByteRange` byte spans and ASN.1 PKCS#7 SignedData (`src/lib/pdfSignatureParser.ts`) using `node-forge` and Web Crypto SHA-256 to extract `Signatory CN`, `GovCA Issuer`, `Certificate Serial Number`, `Signing Timestamp`, and `SHA-256 Digest`. |
+| **Hardcopy Track & QR Routing Stickers** | Supports physical vouchers (e.g., Obligation Requests / ObR / ORS) without a PDF by skipping `.p12` verification and generating a printable adhesive routing sticker (`src/lib/qrStickerPdf.ts`) with Tracking ID, Voucher/Control No., Payee, Amount, and QR code. |
+| **Test Mode PKCS#7 Simulator** | Includes a built-in test signer in Stage 3 (`DocumentWorkspace.tsx`) for QA/training workflows, generating a valid PKCS#7-signed PDF using the exact QR-stamped bytes. |
 
-### 3. Authentication & Role-Based Access Control (RBAC)
-- **Strict Route Protection:** All internal routes (`#/dashboard`, `#/dashboard/new`, `#/dashboard/documents/[id]`, `#/dashboard/admin`) require authentication at `#/login`, while `#/verify/[tracking_id]` remains 100% public.
-- **Email Allowlist + Simulated 6-Digit OTP:** Emails are normalized to lowercase and validated against the office access registry (`localStorage`), rejecting unrecognized emails with an explicit access-denied alert and prompting a simulated 6-digit OTP challenge.
-- **Role Separation (`ADMIN` vs. `STAFF`):**
-  - **`STAFF` (Encoder):** Register drafts, generate QR-stamped PDFs, upload/verify PNPKI-signed PDFs, manage assigned Persons in Charge, and log custody handoffs/corrections.
-  - **`ADMIN` (Office Administrator):** Inherits all `STAFF` capabilities plus exclusive access to **Admin Access & Settings (`#/dashboard/admin`)** to manage recognized emails/roles, customize Office Name, Unit Title, and QR Footer micro-label, and inspect the office-wide **Audit & Correction Log**.
+### B. Access Control & Privacy Guardrails
 
-### 4. Registry Operations, Directory & Export
-- **Searchable Dashboard & Status Filters:** Filter documents by lifecycle stage (`ALL`, `DRAFT_STAMPED`, `VERIFIED_ACTIVE`, `ARCHIVED`) and search by tracking ID, title, reference number, signatory, or assigned Person in Charge.
-- **Persons in Charge Directory:** Manage office personnel profiles and assign/reassign responsibility per document.
-- **CSV Ledger Export:** Export the document registry with RFC-4180 quoting and spreadsheet formula-injection sanitization.
+| Capability | Implementation & Operational Behavior |
+| :--- | :--- |
+| **Recognized-Email Allowlist & OTP** | Normalizes login emails (`src/lib/authRules.ts`) against the office access registry (`vericustody_access_registry_v2`), rejects unrecognized emails, and prompts a 6-digit OTP challenge (plus one-click demo logins in sandbox mode). |
+| **3-Tier Role Hierarchy** | **`SUPER_ADMIN`** (agency-wide control, architecture mode toggle, full directory & allowlist management), **`ADMIN`** (unit-level admin managing staff emails and records within their assigned `office_id`), and **`STAFF`** (unit clerk handling drafts, custody handoffs, and incoming receipt acknowledgments). |
+| **3 Document Privacy Tiers** | **`PUBLIC`** (open QR verification), **`PIN_PROTECTED`** (redacts title, signatory, payee/amount, certificate details, PDF download, and custody timeline behind a 6-digit PIN), and **`AGENCY_INTERNAL`** (requires authenticated agency email sign-in on `#/verify/[tracking_id]`). |
+| **PIN Brute-Force Lockout** | Tracks consecutive failed PIN entries per `tracking_id` (`src/lib/pinSecurity.ts`). After **5 failed attempts**, locks PIN verification on that document for **15 minutes** with a live `MM:SS` countdown and writes a `PIN_LOCKOUT_TRIGGERED` security entry to the Admin Audit Log. |
+| **Public Data Minimization** | Strips internal encoder emails (`createdByEmail`, `loggedByEmail`) from `#/verify/[tracking_id]` (`src/lib/publicPrivacy.ts`), showing only unit-level attribution (e.g., `Logged by Office of the Director`), and collapses long hashes inside **Cryptographic & Audit Details**. |
 
----
+### C. Operational & Audit Tools
 
-## Sample Screenshots
+| Capability | Implementation & Operational Behavior |
+| :--- | :--- |
+| **Global Document Search & Date Range** | Real-time filtering in `StaffPortal` (`src/lib/personInCharge.ts`) across Tracking ID, Title (multi-token supported), Reference No., Signatory, Payee, Person in Charge, Creator Email, and registration **Date Range** (`From Date`, `To Date`, plus `Today`, `Last 7d`, `Last 30d` presets). Automatically searches across all accessible agency records in Whole-Agency Mode with a queue-scope toggle. |
+| **Mobile Staff Quick-Log on QR Scan** | When signed-in staff/admins open `#/verify/[tracking_id]`, a mobile-optimized **Staff Quick-Log: Record Handoff / Receiving** drawer renders at the top with camera/file input for wet-ink logbook photos and real-time timeline updates. |
+| **Immutable Ledger & Correction Notes** | Custody logs (`src/lib/lifecycle.ts`) are strictly append-only; past entries cannot be edited or deleted. Staff correct typos by appending a formal **Correction Note** referencing the original log ID. |
+| **Document Superseding (`-R1`, `-R2`)** | **Issue Revised Version** (`src/lib/revisions.ts`) marks the superseded record `SUPERSEDED`, generates a linked child Tracking ID (`[ID]-R1`, `-R2`, etc.), displays a high-visibility amber warning banner with a 1-click redirect on outdated QR scans, and links revision history on active versions. |
+| **Anonymized External QR Scan Telemetry** | Logs unauthenticated public scans (`src/lib/scanTelemetry.ts`) with timestamp, parsed device type (`Mobile iOS`, `Mobile Android`, `Desktop Browser`), and `pin_verified` state—excluding internal staff views—displayed inside `#/dashboard/documents/[id]`. |
+| **QMS / COA Master Log Export** | Respects active queue, search, date range, and status filters (`src/lib/csvExport.ts`, `src/lib/masterReport.ts`) to export either an Excel-ready UTF-8 BOM CSV (with formula-injection sanitization and omitted PINs) or an A4 landscape **Printable / PDF Audit Report** (`MasterAuditReportModal.tsx`). |
 
-### Staff Document Registry (`#/dashboard`)
-Searchable metrics strip, status filter tabs, CSV export, Persons in Charge directory access, and role-gated navigation to the Admin Console.
+### D. Whole-Agency Scaling Suite
 
-![Staff Document Registry](docs/images/staff-portal.png)
-
-### Document Lifecycle Workspace (`#/dashboard/documents/[id]`)
-5-stage lifecycle stepper showing the QR-stamped preview, verified PNPKI certificate metadata lock, AI Document & Custody Brief, and Chain-of-Custody encoding form.
-
-![Document Lifecycle Workspace](docs/images/document-workspace.png)
-
-### Public Mobile QR Verification (`#/verify/[tracking_id]`)
-Zero-login smartphone view highlighting Verified Status, Signatory, Issuing Office, and Signing Timestamp up front, with technical hashes tucked inside the collapsible **Cryptographic & Audit Details** drawer.
-
-![Public Mobile QR Verification](docs/images/public-verify-mobile.png)
-
-### Admin Access & Settings (`#/dashboard/admin`)
-`ADMIN`-exclusive governance console for managing the recognized email allowlist, customizing office/QR seal metadata, and reviewing the office-wide Audit & Correction Log.
-
-![Admin Access & Settings](docs/images/admin-console.png)
-
-### Staff Sign-In (`#/login`)
-Government-styled login screen with recognized email validation, simulated 6-digit OTP verification, One-Click Demo Login pills, and a direct link to Public QR Verification.
-
-![Staff Sign-In](docs/images/login-screen.png)
+| Capability | Implementation & Operational Behavior |
+| :--- | :--- |
+| **System Architecture Mode Switcher** | `SUPER_ADMIN` control in `#/dashboard/admin` toggling `deployment_mode` between `SINGLE_OFFICE` and `WHOLE_AGENCY` (`vericustody_deployment_mode_v1`) plus an `agencyTransparencyEnabled` toggle and live header mode indicator. |
+| **Relational Directory & Org Chart** | Pure-Tailwind interactive **Org Chart View** and **List View** (`src/components/OrgChartPanel.tsx`, `src/lib/agencyDirectory.ts`) supporting nested `OFFICE → DIVISION → UNIT → SECTION` hierarchies, `+/-` tree toggles, live Health Dots (`<24h` emerald, `24–48h` amber, `>48h` rose), and a **Division Inspector** slide-over drawer. |
+| **Data-Integrity Guardrails** | Enforces unique unit codes, propagates unit name/code edits automatically to assigned allowlist users, blocks hard-deletion of units referenced in documents or custody logs, enforces **soft-deactivation** (`(Inactive)` badge preserved in historical logs), and prompts bulk staff reassignment before deactivation. |
+| **Two-Way Digital Handshake & Hybrid Fallback** | Stage 4 and Mobile Quick-Log offer **Registered Agency Division** (grouped unit selector setting `pending_acknowledgment: true`) or **External / Un-onboarded Office (Hybrid)** (free-text recipient + logbook photo). Receiving staff clear pending receipts with one tap via **Acknowledge Official Receipt** (`src/lib/custodyRouting.ts`). |
+| **Split Dashboard Queues** | In `WHOLE_AGENCY` mode, `#/dashboard` organizes records into **Incoming / Pending Action** (with amber `Ack Due` count badge and one-tap row acknowledgment), **Originated / Outgoing**, and **Agency-Wide Tracker** (with division filter and inactive-unit toggle). |
+| **Bottleneck Analytics & Dwell-Time Engine** | `#/dashboard/analytics` (`src/components/BottleneckAnalyticsPage.tsx`, `src/lib/dwellTimeCalculator.ts`) presents 4 Executive KPI cards, an interactive horizontal bar chart, a **Top 5 Stalled Documents Watchlist**, and a sortable **Division Performance & Bottleneck Matrix** with click-to-drill-down queues. Export reports also include a **Division Dwell-Time Breakdown** column. |
 
 ---
 
-## Tech Stack
+## 3. Step-by-Step Office User Manual (Role-Based Workflows)
 
-- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Motion
-- **Client-Side PDF & Cryptography:** `pdf-lib` (QR footer stamping & sample PDF generation), `qrcode` (QR matrix rendering), `node-forge` (PKCS#7 / X.509 parsing & test-mode signing), Web Crypto API (SHA-256)
-- **Backend / Brief API:** Node.js + Express (`server.ts`) serving `POST /api/ai/analyze-document` via the built-in compliance analyzer (`src/lib/custodyBrief.ts`) or an optional OpenAI-compatible / local LLM endpoint
-- **Persistence (Default Evaluation Mode):** `localStorage` (document metadata, access registry, office settings, audit logs) + `IndexedDB` (`VeriCustodyBlobStore` for signed PDFs & logbook image proofs)
-- **Testing & Typechecking:** Node built-in test runner (`node:test` via `tsx --test`), `tsc --noEmit`
+### SOP 1 — Records Clerk / Encoder (Standard Document Lifecycle in Single-Office Mode)
 
----
+#### Phase A: Registration & Pre-Signing QR Stamping
+1. Open VeriCustody and sign in at `#/login` using your recognized office email and 6-digit OTP (or click your account in the sandbox login panel).
+2. Click **Register New Draft** (`#/dashboard/new`).
+3. Choose the tracking track:
+   - **Digital / PDF Workflow:** Upload your draft `.pdf` file (or choose to auto-generate an official formatted sample PDF for testing).
+   - **Hardcopy-First Workflow:** Select **Hardcopy Track (Physical Voucher / ObR)** if the document is already printed or handwritten; fill in optional **Payee / Claimant** and **Amount** fields.
+4. Enter required metadata: **Document Title**, **Reference / Control Number**, **Document Type**, **Issuing Office**, **Designated Signatory**, **Person in Charge**, and **SLA Target (Hours)**.
+5. Select **Privacy Mode**:
+   - **Public:** Anyone scanning the QR code can verify the document and download the signed PDF.
+   - **PIN-Protected (Confidential):** Generates a random 6-digit PIN required to unlock the public verification page.
+   - **Agency Internal** *(Whole-Agency Mode)*: Restricts `#/verify/[tracking_id]` to signed-in agency personnel.
+6. For PDF workflows, choose **QR Footer Placement** (`Bottom-Right` or `Bottom-Center`) and **Stamp Scope** (`Page 1 Only` or `All Pages`), then click **Register & Generate QR-Stamped PDF** (or **Register Hardcopy & Generate QR Sticker** for physical folders).
+7. In **Stage 2** of the Document Workspace (`#/dashboard/documents/[id]`), click **Download QR-Stamped Draft PDF** (or **Print Sticker / Routing Slip** / **Download Sticker PDF** for hardcopy tracks).
 
-## Project Structure
+#### Phase B: Post-Signing Upload & Verification Lock
+1. Transmit the **QR-stamped PDF** (never the raw unstamped draft) to the Designated Signatory for PNPKI signing.
+2. Once the signatory returns the signed `.pdf`, open the record in `#/dashboard/documents/[id]` and go to **Stage 3: Upload PNPKI-Signed PDF**.
+3. Upload the signed PDF file (or click **Run Test Mode PKCS#7 Signer** during QA/sandbox testing).
+4. Confirm that the signature inspector displays **PNPKI Digital Signature Verified** (green status) with matching Signatory Common Name, Certificate Serial Number, Signing Timestamp, and Byte-Range integrity (`VERIFIED_ACTIVE`).
+5. Only release the document externally after **Stage 3** shows **Verified & Locked**.
 
-```text
-├── server.ts                        # Express server + Vite dev middleware + /api/ai/analyze-document
-├── docs/images/                     # README screenshots
-├── src/
-│   ├── App.tsx                      # Hash router, route guards, DualPerspectiveBar switcher
-│   ├── components/
-│   │   ├── LoginScreen.tsx          # Email/password + simulated 6-digit OTP + demo pills
-│   │   ├── StaffPortal.tsx          # Registry metrics, filters, CSV export, document list
-│   │   ├── RegisterDraftModal.tsx   # Stage 1 draft registration & Stage 2 QR PDF generation
-│   │   ├── DocumentWorkspace.tsx    # 5-stage lifecycle workspace, PNPKI parser & custody logger
-│   │   ├── PublicVerifyPage.tsx     # Zero-login mobile QR verification & PIN gate
-│   │   ├── AdminDashboardTab.tsx    # ADMIN access allowlist, office settings & audit log
-│   │   ├── PersonInChargeModal.tsx  # Staff directory management
-│   │   ├── QrCodePreview.tsx        # Client-side QR rendering & PNG download
-│   │   └── DualPerspectiveBar.tsx   # Staff Portal / Public View preview switcher
-│   ├── lib/
-│   │   ├── lifecycle.ts             # Stage machine, PIN generation, tracking IDs & URL builders
-│   │   ├── pdfQrStamper.ts          # pdf-lib QR footer stamping & official sample PDF builder
-│   │   ├── pdfSignatureParser.ts    # /ByteRange & PKCS#7 inspector + test-mode .p12 simulator
-│   │   ├── publicPrivacy.ts         # PIN redaction & unit-only public timeline sanitizer
-│   │   ├── authRules.ts             # Email normalization, allowlist & RBAC route guards
-│   │   ├── personInCharge.ts        # Staff directory & assignment helpers
-│   │   ├── custodyBrief.ts          # Deterministic R.A. 8792 & R.A. 10173 custody brief engine
-│   │   └── csvExport.ts             # Sanitized CSV export formatter
-│   ├── services/
-│   │   ├── authService.ts           # Allowlist auth, simulated OTP & session persistence
-│   │   └── storageService.ts        # localStorage + IndexedDB persistence + demo seeding
-│   └── types/document.ts            # Core TypeScript domain models
-└── .env.example                     # Environment variable template
-```
+#### Phase C: Custody & Receiving Encoding (Append-Only Ledger)
+1. In **Stage 4: Encode Chain-of-Custody Handoff**, enter the **Recipient Office / Division**, **Name of Receiving Person**, **Date & Time Received**, **Action Status** (`Released`, `Received by Recipient`, `Forwarded`, `Returned for Revision`, `Approved / Completed`), and **Remarks**.
+2. Optionally attach a **Logbook / Receiving Stamp Photo** (`JPG`/`PNG`) captured from your desk scanner or phone.
+3. Click **Append Custody Entry**.
+4. **If a clerical typo occurs:** Past custody logs are cryptographically immutable and **cannot be edited or deleted** to protect COA audit integrity. Click **Add Correction Note** on the affected entry to append a formal corrective entry referencing the original Log ID.
 
 ---
 
-## Getting Started
+### SOP 2 — Authorized Signatory (PNPKI Signing Rule)
 
-### Prerequisites
-- **Node.js 22+** (required for `npm start` running `server.ts`, and compatible with Vite 8)
-- **npm**
+> **CRITICAL OPERATIONAL RULE: Always sign the QR-stamped PDF (`*-QR-Stamped.pdf`), NEVER the original raw draft.**
 
-### Installation & Local Development
+1. Open the **QR-stamped PDF** provided by your Records Clerk in **Adobe Acrobat Reader** or **Foxit PDF Reader** (or your desktop PNPKI signing tool).
+2. Confirm that the VeriCustody QR code and `DOC-YYYY-XXXXX` Tracking ID appear cleanly in the bottom margin of the document. *(If the document is `PIN_PROTECTED`, verify that the 6-digit PIN notice is printed beside the QR footer.)*
+3. Apply your **DICT-issued PNPKI `.p12` digital certificate** using your standard e-signature placement.
+4. Save and return the signed PDF (`*-PNPKI-Signed.pdf`) to the Records Clerk for **Stage 3** upload.
+   - **Why this order matters:** Signing *after* QR stamping locks the QR footer inside the signed PDF's `/ByteRange` SHA-256 digest. Stamping a QR code *after* signing alters the file bytes and immediately invalidates your PNPKI signature.
 
-1. **Install dependencies:**
-   ```bash
-   npm install
-   ```
+---
 
-2. **Configure environment variables (optional):**
-   ```bash
-   cp .env.example .env
-   ```
-   All PDF QR stamping, PKCS#7 signature parsing, custody logging, public verification, and the built-in **Document & Custody Brief** run locally with zero external API keys. Optionally configure `LLM_API_URL`, `LLM_API_KEY`, and `LLM_MODEL` in `.env` if you want the brief endpoint to forward to an OpenAI-compatible or local LLM server.
+### SOP 3 — Field Messenger / Liaison Officer (10-Second Mobile "Staff Quick-Log")
 
-3. **Start the development server (port 3000):**
-   ```bash
-   npm run dev
-   ```
-   Open `http://localhost:3000` in your browser.
+1. Before heading out for physical delivery, open VeriCustody on your smartphone browser and ensure you are signed in with your recognized staff email.
+2. Upon handing over the physical document or Obligation Voucher folder at the recipient desk, point your smartphone camera at the **QR code** at the bottom of the page (or on the folder's QR routing sticker) to open `#/verify/[tracking_id]`.
+3. Because you are signed in, a dark-slate **Staff Quick-Log: Record Handoff / Receiving** drawer automatically appears at the very top of the verification page above the public card.
+4. Complete the 10-second mobile form:
+   - Choose **Agency Division** *(Whole-Agency Mode)* or **External / Hybrid** (for outside offices).
+   - Enter the **Recipient Office / Division** (or select from dropdown) and **Name of Receiving Person**.
+   - Select **Action Status** (e.g., `Received by Recipient` or `Forwarded`).
+   - Tap **Capture / Attach Photo** to snap a photo of the signed receiving copy or wet-ink logbook page directly with your phone camera.
+   - Add brief **Remarks** if needed, then tap **Log Custody Handoff Now**.
+5. Confirm that the new handoff immediately appears in the **Chain of Custody Timeline** below before leaving the desk.
 
-4. **Build and run for production:**
-   ```bash
-   npm run build
-   npm start
-   ```
+---
 
-### Demo Accounts & Pre-Seeded Records
-The login screen (`#/login`) includes One-Click Demo Login pills for testing role permissions:
+### SOP 4 — Handling Revisions & Superseded Documents
 
-| Role | Demo Email | Permissions |
-| :--- | :--- | :--- |
-| **`ADMIN`** | `admin@agency.example.gov.ph` | Full workflow + Admin Access & Settings (`#/dashboard/admin`) |
-| **`STAFF`** | `encoder@agency.example.gov.ph` | Drafts, QR stamping, PNPKI verification, custody logs |
+1. When a signed or active document is returned for amendments, **do not delete or overwrite the original record**.
+2. Locate the document in `#/dashboard` (or `#/dashboard/documents/[id]`) and click **Revise** / **Issue Revised Version**.
+3. In the **Issue Revised Version** modal:
+   - Confirm the auto-generated child Tracking ID (`[ORIGINAL_ID]-R1`, incrementing sequentially to `-R2`, `-R3`, etc.).
+   - Update the pre-filled metadata if needed (e.g., revised title, reference number `-R1`, or privacy mode) and upload the revised draft PDF.
+   - Click **Mark Parent Superseded & Issue Revision**.
+4. VeriCustody atomically transitions the old version to `SUPERSEDED` (recording `superseded_by_id` and timestamp) and opens the new active `-R1` workspace for fresh QR stamping and PNPKI signing.
+5. **Outdated Paper Protection:** If a recipient later scans the QR code on an outdated printed copy, `#/verify/[old_id]` displays a high-visibility amber **Outdated Paper / Superseded Version** banner (`"Superseded by Revision [N] on [Date]"`) with a one-tap **View Active Revision** button redirecting straight to the latest version. Active revisions also display a **Revision History** link back to prior superseded versions.
 
-On first launch, `storageService.ts` seeds two sample verified records so you can test `#/verify/[tracking_id]` immediately:
-- **Public record:** `#/verify/DOC-2026-8F92A`
-- **PIN-protected record:** `#/verify/DOC-2026-3K71P` (Demo PIN: `482910`)
+---
 
-### Running Unit Tests & Typechecks
+### SOP 5 — Multi-Division Routing & Two-Way Handshake (Whole-Agency Mode)
+
+When the `SUPER_ADMIN` activates **Whole-Agency Mode**, internal routing uses a two-way digital receipt handshake alongside hybrid fallback for external agencies:
+
+#### Dispatching a Document (Originating / Forwarding Clerk)
+1. Open **Stage 4** in `#/dashboard/documents/[id]` (or the **Staff Quick-Log** drawer on `#/verify/[tracking_id]`).
+2. Under **Target Unit Routing Mode**:
+   - **Select "Registered Agency Division"** when routing to an onboarded internal unit (e.g., `FBD — Finance & Budget Division`). Choose the unit from the grouped dropdown and submit. The document's status flags **`Pending Acknowledgment`** (`pending_acknowledgment: true`), and dwell time begins tracking against that transit/unit.
+   - **Select "External / Un-onboarded Office (Hybrid)"** when sending to an outside agency (e.g., DBM, COA, contractor) or a unit not yet onboarded. Encode the external office name, receiving person, and logbook photo proof.
+
+#### Acknowledging Receipt (Receiving Division Clerk / Admin)
+1. Open `#/dashboard` and check the **Incoming / Pending Action** tab (badged with an amber **`Ack Due`** counter for unacknowledged items addressed to your division).
+2. Either click the green **Acknowledge Receipt** button directly on the registry row, open the Document Workspace, or scan the physical QR code and tap **Acknowledge Official Receipt** inside the mobile Quick-Log drawer.
+3. VeriCustody stamps an immutable **`Received & Acknowledged`** custody entry attributed to your division and clerk timestamp, clearing the pending alert and starting your division's active processing dwell clock.
+
+---
+
+### SOP 6 — Unit Admin & Agency Super Admin
+
+#### Managing Staff Access & Roles (`#/dashboard/admin`)
+- **`ADMIN` (Unit Admin):** View the agency directory (read-only) and add, update, or remove `STAFF` accounts assigned to your own `office_id`.
+- **`SUPER_ADMIN` (Agency Super Admin):** Manage all accounts across every unit (`STAFF`, `ADMIN`, `SUPER_ADMIN`). Updates take effect immediately in the **Recognized Staff Access Registry**.
+
+#### Configuring Architecture Mode & Relational Org Chart (`SUPER_ADMIN`)
+1. Open **Admin & Directory** (`#/dashboard/admin`).
+2. In the **System Architecture Mode** card, switch between **Single-Office Mode** and **Whole-Agency Mode**, and toggle **Allow Unit Staff to view Agency-Wide Tracker** according to agency policy.
+3. Under **Agency Directory & Organizational Chart**, switch between **List View** and **Org Chart View**:
+   - Click any unit card to open the **Division Inspector** slide-over drawer showing assigned staff, currently held documents, and average dwell time.
+   - Click **Add Agency Unit** (or **+ Add Sub-Division Under This Unit**) to register nested Offices, Divisions, Units, or Sections with unique short codes (e.g., `OD`, `FBD`, `RCU`, `LCO`).
+   - Click **Edit Unit Details** to rename or update a unit's code/head—changes automatically sync to all assigned users in the access registry.
+   - **Soft-Deactivation Guardrail:** Units referenced by historical documents or custody logs cannot be hard-deleted. Use **Deactivate Unit** (reassigning any active staff first via the bulk reassignment prompt) so inactive units are hidden from active dispatch dropdowns while remaining intact as `(Inactive)` in historical audit trails.
+
+#### Monitoring Bottlenecks & Exporting QMS / COA Master Logs
+1. Open **Bottleneck Analytics** (`#/dashboard/analytics`) to review the 4 Executive KPI cards (**Agency-Wide Avg. Dwell Time**, **Total Pending / In-Transit Docs**, **Primary Bottleneck Unit**, and **48-Hour Clearance Rate**), click bars/rows in the **Division Performance & Bottleneck Matrix** to inspect stalled queues, and monitor the **Top 5 Stalled Documents Watchlist**.
+2. In `#/dashboard`, apply any queue, division, **Global Document Search**, **Date Range**, or status filter (`Overdue`, `Pending Ack`, `Hardcopy Track`, etc.), then click **Export Master Log**:
+   - **Download CSV (Excel-Ready):** Downloads a UTF-8 BOM, formula-safe `.csv` ledger (automatically omitting confidential PIN codes) with **Division Dwell-Time Breakdown** in Whole-Agency Mode.
+   - **Printable / PDF Audit Report:** Opens an A4 landscape audit preview modal complete with KPI summary boxes, turnaround metrics, flattened custody histories, and a **Print / Save as PDF** button.
+
+---
+
+### SOP 7 — External Recipients, Executives & Auditors (Zero-Login Verification)
+
+1. Scan the QR code printed on the document footer or routing sticker using any smartphone camera or QR scanner—**no login or account is required** for `PUBLIC` or `PIN_PROTECTED` documents. *(If the record is marked `AGENCY_INTERNAL`, the scanner displays an access gate prompting recognized staff to sign in.)*
+2. If the document is **PIN-Protected**, enter the **6-digit Verification PIN** printed beside the QR code on your copy. *(Note: 5 consecutive incorrect PIN guesses lock verification on that document for 15 minutes.)*
+3. Inspect the **Verification Result Card**:
+   - Confirm **PNPKI Digital Signature Verified** (or **Hardcopy Document Track Verified** for physical voucher tracks).
+   - Verify the **Signatory Name**, **Issuing Office**, and **Signing Timestamp**.
+   - Check the top of the page for any amber **Outdated Paper / Superseded Version** warning; if present, tap **View Active Revision** to jump to the latest approved version.
+4. Expand **Cryptographic & Audit Details** if auditing certificate serial numbers, GovCA issuer details, `/ByteRange` verification, or SHA-256 document digests.
+5. Tap **Download Original Signed PDF** to save the authentic signed file for offline inspection in Adobe Reader, and scroll down to review the **Chain of Custody Timeline** (including attached receiving logbook photo proofs).
+
+---
+
+## 4. Sandbox Quick-Start & Demo Credentials Table
+
+### Running Locally
 
 ```bash
-# TypeScript typecheck
-npm run lint
-
-# Pure-logic unit test suite (23 tests across lifecycle, PKCS#7 parser, auth/RBAC, privacy, brief, CSV, directory)
-npx tsx --test \
-  src/lib/lifecycle.test.ts \
-  src/lib/pdfSignatureParser.test.ts \
-  src/lib/personInCharge.test.ts \
-  src/lib/csvExport.test.ts \
-  src/lib/authRules.test.ts \
-  src/lib/publicPrivacy.test.ts \
-  src/lib/custodyBrief.test.ts
+npm install
+npm run dev
 ```
+
+Open `http://localhost:3000`. All core features—PDF QR stamping, PKCS#7 signature inspection, hardcopy routing stickers, staff quick-log, superseding, scan telemetry, PIN lockout, Org Chart, Bottleneck Analytics, and Master Log exports—run 100% locally in the browser with deterministic seeded demo data.
+
+### Pre-Seeded Demo Accounts (`#/login`)
+
+The sign-in screen provides **One-Click Multi-Division Demo Login** buttons for each tier:
+
+| Persona / Role | Email | Unit Code | Assigned Division | Key Permissions |
+| :--- | :--- | :--- | :--- | :--- |
+| **`SUPER_ADMIN`** | `admin@office.gov.ph` | `OD` | Office of the Director | Full agency-wide visibility, System Architecture toggle (`Single-Office` ↔ `Whole-Agency`), Org Chart & unit CRUD, full allowlist & audit logs, Bottleneck Analytics |
+| **`ADMIN` (Unit Admin)** | `head.fbd@office.gov.ph` | `FBD` | Finance & Budget Division | Read-only agency directory, manages `STAFF` accounts & documents within `FBD`, Bottleneck Analytics, receipt acknowledgment |
+| **`STAFF` (Unit Clerk)** | `records@office.gov.ph` | `RCU` | Records & Communications Unit | Registers drafts/hardcopies, stamps QR PDFs/stickers, verifies signed PDFs, logs custody handoffs, issues revisions |
+| **`STAFF` (Unit Clerk)** | `clerk.od@office.gov.ph` | `OD` | Office of the Director | Registers drafts, logs handoffs, acknowledges incoming receipts for `OD` (`DOC-2026-9M44K`) |
+
+### Pre-Seeded Sample Documents & Verification Routes
+
+| Tracking ID | Workflow & Privacy | Verification Route & Demo Scenario |
+| :--- | :--- | :--- |
+| `DOC-2026-8F92A` | PDF · `PUBLIC` · `SUPERSEDED` | `#/verify/DOC-2026-8F92A` — Demonstrates the amber **Outdated Paper** warning banner linking to `-R1`. |
+| `DOC-2026-8F92A-R1` | PDF · `PUBLIC` · `VERIFIED_ACTIVE` | `#/verify/DOC-2026-8F92A-R1` — Completed Revision 1 with prior revision history linkback. |
+| `DOC-2026-3K71P` | PDF · `PIN_PROTECTED` · `VERIFIED_ACTIVE` | `#/verify/DOC-2026-3K71P` — Confidential Finance Indorsement gated by **Demo PIN: `482910`** (tests PIN unlock & 5-attempt lockout). |
+| `DOC-2026-V742H` | Hardcopy · `PUBLIC` · `HARDCOPY_ACTIVE` | `#/verify/DOC-2026-V742H` — Obligation Voucher (`OBR-2026-11-409`) sitting **54h** in `FBD` to demonstrate R.A. 11032 overdue alerts & FBD bottleneck analytics. |
+| `DOC-2026-9M44K` | PDF · `AGENCY_INTERNAL` · `VERIFIED_ACTIVE` | `#/verify/DOC-2026-9M44K` — Restricted internal legal advisory routed from `LCO` to `OD` (**Pending Acknowledgment** for `OD`). |
+
+### Using the Dual-Perspective Preview Bar
+
+The persistent dark-slate **Dual-Perspective Preview Bar** at the top of the portal lets evaluators test internal and external experiences side-by-side in a single browser window:
+- **Left Mode Indicator Pill:** Displays live `Single-Office Mode` vs. `Whole-Agency Mode`.
+- **`Internal Staff Portal` ↔ `Public QR Scan View` Tabs:** Switch instantly between the authenticated Staff Registry/Workspace and the QR verification route `#/verify/[tracking_id]`.
+- **Viewer Perspective Toggle (on `#/verify/[tracking_id]`):** Flip between **`Viewing as: Public / External Scanner`** (simulates an unauthenticated citizen/recipient, triggering `PIN_PROTECTED`, `AGENCY_INTERNAL`, and external scan telemetry) and **`Viewing as: Logged-In Office Staff`** (reveals the mobile **Staff Quick-Log** drawer at the top).
+- **`Phone Frame` Toggle:** Constrains `#/verify/[tracking_id]` into a `430px` smartphone frame on desktop monitors to verify mobile ergonomics.
 
 ---
 
-## Deployment & Persistence Note
+## 5. Technical Architecture & Production Deployment Notes
 
-Out of the box, VeriCustody stores document metadata in `localStorage` and binary PDFs/logbook proof images in browser `IndexedDB`. This makes the application self-contained for single-browser testing and live demos without provisioning external infrastructure.
+### Current Browser-Local Storage Architecture (`storageService.ts` & `authService.ts`)
 
-For **production multi-device QR scanning**—where a staff workstation stamps and verifies a PDF and an external recipient scans the QR code from a separate smartphone—replace the browser persistence implementation behind `StorageService` in `src/services/storageService.ts` with a shared backend database and object store (such as Supabase Postgres + Storage, or Cloud SQL + Cloud Storage), and back `authService.ts` with your organization's identity provider.
+Out of the box, VeriCustody uses a zero-backend persistence layer behind `StorageService` (`src/services/storageService.ts`) and `AuthService` (`src/services/authService.ts`):
+
+- **`localStorage` Collections:**
+  - `vericustody_documents_v1` — Document records, metadata, revision pointers, and append-only `custodyLogs`
+  - `vericustody_access_registry_v2` — Recognized staff emails, 3-tier roles, and relational unit bindings
+  - `vericustody_agency_units_v1` — Relational offices, divisions, units, and parent hierarchy
+  - `vericustody_deployment_mode_v1` — Active `SINGLE_OFFICE` vs. `WHOLE_AGENCY` mode
+  - `vericustody_office_settings_v1` — Agency name, unit label, QR footer micro-label, and transparency flag
+  - `vericustody_audit_logs_v1` — Security, directory, lifecycle, and correction audit events
+  - `vericustody_scan_logs_v1` — Anonymized external QR scan telemetry
+  - `vericustody_pin_attempts_v1` — Per-document PIN failure counts and 15-minute lockout timestamps
+  - `vericustody_staff_officers_v1` & `vericustody_seeded_v2` — Persons in Charge directory & seed state
+- **`sessionStorage`:** `vericustody_auth_session_v1` (active authenticated staff session)
+- **`IndexedDB` (`VeriCustodyBlobStore`, store `blobs`):** Stores binary QR-stamped draft PDFs, PNPKI-signed PDFs, and uploaded wet-ink logbook proof images (`ArrayBuffer` blobs).
+
+### Running Tests & Typechecks
+
+```bash
+# TypeScript static typecheck
+npm run lint
+
+# Pure-logic unit test suite (44 tests across auth, directory, routing, dwell time, lifecycle, PKCS#7, PIN lockout, privacy, revisions, scan telemetry, search/date range, and CSV/master reports)
+npx --yes tsx --test src/lib/*.test.ts
+
+# Production build
+npm run build
+```
+
+### Checklist for Migrating to a Production Backend
+
+Because browser `localStorage` and `IndexedDB` are scoped per device/browser, multi-workstation agency deployment (where staff stamp a PDF on a desktop and external recipients scan the QR code from separate smartphones) requires swapping the storage and auth adapters with the following checklist:
+
+- [ ] **PostgreSQL Database (e.g., Supabase Postgres / Cloud SQL) with Row-Level Security (RLS):**
+  - Create normalized tables for `agency_units`, `staff_access_registry`, `documents`, `custody_logs` (with `BEFORE UPDATE/DELETE` triggers enforcing append-only immutability), `scan_logs`, `pin_attempts`, and `audit_logs`.
+  - Enforce RLS policies so `PUBLIC` rows only project sanitized columns, `PIN_PROTECTED` records validate PIN hashes server-side (via RPC/API) before returning restricted fields, and `AGENCY_INTERNAL` records require a valid JWT whose email exists in `staff_access_registry`.
+- [ ] **Private Object Storage (e.g., Supabase Storage / Cloud Storage):**
+  - Migrate `IndexedDB` binary blobs (`signedPdfId`, `stampedPdfId`, `proofImageId`) to private buckets served exclusively through short-lived signed URLs after PIN or session checks pass.
+- [ ] **Enterprise Identity & OAuth Allowlist:**
+  - Replace the simulated 6-digit OTP challenge in `src/services/authService.ts` with **Google Workspace OAuth** or **Microsoft Entra ID (Office 365)** SSO, cross-checking the verified `email` claim against `staff_access_registry` on every API request.
+- [ ] **Server-Side DICT GovCA `.pem` Root Certificate Validation:**
+  - Augment the in-browser PKCS#7 `/ByteRange` parser (`src/lib/pdfSignatureParser.ts`) with a server-side verification endpoint (or node-forge trust store) pinned to official **DICT PNPKI GovCA Root & Intermediate `.pem` certificates** plus CRL/OCSP revocation checks to guarantee certificate chain trust against spoofed self-signed `.p12` certificates.
+- [ ] **Edge / Server Rate Limiting for PIN Lockouts:**
+  - Move `pin_attempts` tracking from client `localStorage` to server-side IP + `tracking_id` rate limiting so attackers cannot bypass the 5-attempt / 15-minute cooldown by clearing browser storage.

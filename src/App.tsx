@@ -6,19 +6,24 @@ import {
 import { StaffPortal } from './components/StaffPortal';
 import { DocumentWorkspace } from './components/DocumentWorkspace';
 import { RegisterDraftModal } from './components/RegisterDraftModal';
+import { IssueRevisionModal } from './components/IssueRevisionModal';
 import { PublicVerifyPage } from './components/PublicVerifyPage';
 import { PersonInChargeModal } from './components/PersonInChargeModal';
 import { LoginScreen } from './components/LoginScreen';
 import { AdminDashboardTab } from './components/AdminDashboardTab';
+import { BottleneckAnalyticsPage } from './components/BottleneckAnalyticsPage';
 import {
   canAccessRoute,
   parseAppRoute,
   type AppRoute,
 } from './lib/authRules';
+import { acknowledgeOfficialReceipt } from './lib/custodyRouting';
 import { authService } from './services/authService';
 import { storageService } from './services/storageService';
 import type {
+  AgencyUnit,
   AuthUserSession,
+  DeploymentMode,
   DocumentRecord,
   OfficeSettings,
   StaffOfficer,
@@ -39,6 +44,12 @@ export function App() {
   const [officeSettings, setOfficeSettings] = useState<OfficeSettings>(() =>
     storageService.getOfficeSettings()
   );
+  const [deploymentMode, setDeploymentMode] = useState<DeploymentMode>(() =>
+    storageService.getDeploymentMode()
+  );
+  const [agencyUnits, setAgencyUnits] = useState<AgencyUnit[]>(() =>
+    storageService.listAgencyUnits()
+  );
   const [staffOfficers, setStaffOfficers] = useState<StaffOfficer[]>(() =>
     storageService.listStaffOfficers()
   );
@@ -57,6 +68,9 @@ export function App() {
   });
   const [isStaffManagerOpen, setIsStaffManagerOpen] = useState(false);
   const [mobileFrameOnDesktop, setMobileFrameOnDesktop] = useState(false);
+  const [verifyAsPublicOverride, setVerifyAsPublicOverride] = useState(false);
+  const [revisionParentDoc, setRevisionParentDoc] =
+    useState<DocumentRecord | null>(null);
 
   // Enforce route guard whenever route or currentUser changes
   useEffect(() => {
@@ -85,6 +99,8 @@ export function App() {
       .then((seededDocs) => {
         if (!active) return;
         setDocuments(seededDocs);
+        setAgencyUnits(storageService.listAgencyUnits());
+        setDeploymentMode(storageService.getDeploymentMode());
         if (!verifyTrackingId && seededDocs.length > 0) {
           setVerifyTrackingId(seededDocs[0].trackingId);
         }
@@ -129,6 +145,23 @@ export function App() {
     }
   }
 
+  function handleChangeVerifyPerspective(asPublic: boolean) {
+    if (!asPublic && !currentUser) {
+      const currentVerifyHash = `#/verify/${encodeURIComponent(
+        verifyTrackingId || documents[0]?.trackingId || 'DOC-2026-8F92A'
+      )}`;
+      setPostLoginHash(currentVerifyHash);
+      setVerifyAsPublicOverride(false);
+      setAuthNotice(
+        'Sign in as STAFF or ADMIN to unlock Staff Quick-Log on QR scan.'
+      );
+      navigateHash('#/login');
+      setRoute({ name: 'login' });
+      return;
+    }
+    setVerifyAsPublicOverride(asPublic);
+  }
+
   function handleOpenVerify(trackingId: string) {
     setVerifyTrackingId(trackingId);
     const hash = `#/verify/${encodeURIComponent(trackingId)}`;
@@ -140,6 +173,7 @@ export function App() {
   function handleLoginSuccess(session: AuthUserSession) {
     setCurrentUser(session);
     setAuthNotice('');
+    setVerifyAsPublicOverride(false);
     storageService.appendAuditLog({
       actorEmail: session.email,
       actorRole: session.role,
@@ -158,6 +192,7 @@ export function App() {
   function handleLogout() {
     authService.logout();
     setCurrentUser(null);
+    setVerifyAsPublicOverride(false);
     setAuthNotice('You have been signed out of the staff portal.');
     navigateHash('#/login');
     setRoute({ name: 'login' });
@@ -180,6 +215,48 @@ export function App() {
     setOfficeSettings(nextSettings);
   }
 
+  function handleChangeDeploymentMode(nextMode: DeploymentMode) {
+    storageService.setDeploymentMode(nextMode);
+    setDeploymentMode(nextMode);
+  }
+
+  function handleSaveAgencyUnits(nextUnits: AgencyUnit[]) {
+    storageService.saveAgencyUnits(nextUnits);
+    setAgencyUnits(nextUnits);
+  }
+
+  function handleQuickAcknowledge(doc: DocumentRecord) {
+    if (!currentUser) return;
+    try {
+      const updated = acknowledgeOfficialReceipt(doc, currentUser);
+      storageService.saveDocument(updated);
+      storageService.appendAuditLog({
+        actorEmail: currentUser.email,
+        actorRole: currentUser.role,
+        actionType: 'RECEIPT_ACKNOWLEDGED',
+        trackingId: doc.trackingId,
+        targetSummary: `${currentUser.office_code} — ${currentUser.office_name}`,
+        details: `One-tap receipt acknowledgment from dashboard queue by ${currentUser.name} (${currentUser.office_code}).`,
+      });
+      setDocuments(storageService.listDocuments());
+    } catch (err) {
+      setAuthNotice(
+        err instanceof Error ? err.message : 'Unable to acknowledge receipt.'
+      );
+    }
+  }
+
+  function handleRequestStaffLoginFromVerify(trackingId: string) {
+    const returnHash = `#/verify/${encodeURIComponent(trackingId)}`;
+    setPostLoginHash(returnHash);
+    setVerifyAsPublicOverride(false);
+    setAuthNotice(
+      'Sign in with a recognized agency email to view internal records or log custody.'
+    );
+    navigateHash('#/login');
+    setRoute({ name: 'login' });
+  }
+
   function handleRecordRegistered(newRecord: DocumentRecord) {
     setDocuments(storageService.listDocuments());
     const hash = `#/dashboard/documents/${encodeURIComponent(newRecord.id)}`;
@@ -189,9 +266,26 @@ export function App() {
 
   function handleRecordUpdated(updated: DocumentRecord) {
     setDocuments(storageService.listDocuments());
+    if (route.name === 'verify') {
+      return;
+    }
     const hash = `#/dashboard/documents/${encodeURIComponent(updated.id)}`;
     navigateHash(hash);
     setRoute({ name: 'dashboard-doc', docId: updated.id });
+  }
+
+  function handleRevisionIssued(newRevision: DocumentRecord) {
+    setDocuments(storageService.listDocuments());
+    setRevisionParentDoc(null);
+    const hash = `#/dashboard/documents/${encodeURIComponent(newRevision.id)}`;
+    navigateHash(hash);
+    setRoute({ name: 'dashboard-doc', docId: newRevision.id });
+  }
+
+  function handleSelectDocumentById(docId: string) {
+    const hash = `#/dashboard/documents/${encodeURIComponent(docId)}`;
+    navigateHash(hash);
+    setRoute({ name: 'dashboard-doc', docId });
   }
 
   async function handleResetDemo() {
@@ -199,6 +293,10 @@ export function App() {
     const origin = window.location.origin + window.location.pathname;
     const docs = await storageService.resetDemoData(origin);
     setDocuments(docs);
+    setAgencyUnits(storageService.listAgencyUnits());
+    setDeploymentMode(storageService.getDeploymentMode());
+    const refreshed = authService.getCurrentSession();
+    setCurrentUser(refreshed);
     navigateHash('#/dashboard');
     setRoute({ name: 'dashboard' });
     if (docs.length > 0) {
@@ -216,18 +314,27 @@ export function App() {
     (d) => d.trackingId.toUpperCase() === verifyTrackingId.trim().toUpperCase()
   );
 
+  const effectiveVerifyStaffUser =
+    currentUser && !verifyAsPublicOverride ? currentUser : null;
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
       <DualPerspectiveBar
         mode={mode}
         onChangeMode={handleChangeMode}
         currentUser={currentUser}
+        deploymentMode={deploymentMode}
+        activeRouteName={route.name}
+        onNavigateHash={(hash) => {
+          setAuthNotice('');
+          navigateHash(hash);
+          setRoute(parseAppRoute(hash));
+        }}
         onLogout={handleLogout}
-        documents={documents}
-        activeVerifyTrackingId={verifyTrackingId}
-        onSelectVerifyTrackingId={handleOpenVerify}
         mobileFrameOnDesktop={mobileFrameOnDesktop}
         onToggleMobileFrame={() => setMobileFrameOnDesktop((p) => !p)}
+        verifyAsPublicOverride={verifyAsPublicOverride}
+        onChangeVerifyPerspective={handleChangeVerifyPerspective}
       />
 
       <main className="flex-1 w-full">
@@ -249,8 +356,15 @@ export function App() {
               <PublicVerifyPage
                 trackingId={verifyTrackingId}
                 record={verifyRecord}
+                allDocuments={documents}
                 officeSettings={officeSettings}
+                deploymentMode={deploymentMode}
+                agencyUnits={agencyUnits}
+                activeStaffUser={effectiveVerifyStaffUser}
+                onOpenVerify={handleOpenVerify}
+                onRecordUpdated={handleRecordUpdated}
                 onReturnToPortal={() => handleChangeMode('staff')}
+                onRequestStaffLogin={handleRequestStaffLoginFromVerify}
               />
             </div>
           </div>
@@ -283,6 +397,11 @@ export function App() {
               <AdminDashboardTab
                 currentUser={currentUser}
                 officeSettings={officeSettings}
+                deploymentMode={deploymentMode}
+                agencyUnits={agencyUnits}
+                documents={documents}
+                onChangeDeploymentMode={handleChangeDeploymentMode}
+                onSaveAgencyUnits={handleSaveAgencyUnits}
                 onSaveOfficeSettings={handleSaveOfficeSettings}
                 onRegistryUpdated={() => {
                   const refreshed = authService.getCurrentSession();
@@ -297,11 +416,32 @@ export function App() {
                   setRoute({ name: 'dashboard' });
                 }}
                 onOpenVerify={handleOpenVerify}
+                onSelectDocument={handleSelectDocumentById}
+              />
+            ) : route.name === 'dashboard-analytics' ? (
+              <BottleneckAnalyticsPage
+                currentUser={currentUser}
+                deploymentMode={deploymentMode}
+                units={agencyUnits}
+                documents={documents}
+                onBackToRegistry={() => {
+                  navigateHash('#/dashboard');
+                  setRoute({ name: 'dashboard' });
+                }}
+                onOpenAdminSettings={() => {
+                  navigateHash('#/dashboard/admin');
+                  setRoute({ name: 'dashboard-admin' });
+                }}
+                onSelectDocument={handleSelectDocumentById}
               />
             ) : selectedDocument ? (
               <DocumentWorkspace
                 record={selectedDocument}
+                allDocuments={documents}
                 currentUser={currentUser}
+                officeName={officeSettings.officeName}
+                deploymentMode={deploymentMode}
+                agencyUnits={agencyUnits}
                 staffOfficers={staffOfficers}
                 onBack={() => {
                   navigateHash('#/dashboard');
@@ -309,12 +449,16 @@ export function App() {
                 }}
                 onRecordUpdated={handleRecordUpdated}
                 onOpenVerify={handleOpenVerify}
+                onIssueRevision={(doc) => setRevisionParentDoc(doc)}
+                onSelectDocumentById={handleSelectDocumentById}
               />
             ) : (
               <StaffPortal
                 documents={documents}
                 currentUser={currentUser}
                 officeSettings={officeSettings}
+                deploymentMode={deploymentMode}
+                agencyUnits={agencyUnits}
                 onOpenRegister={() => {
                   navigateHash('#/dashboard/new');
                   setRoute({ name: 'dashboard-new' });
@@ -324,12 +468,18 @@ export function App() {
                   navigateHash('#/dashboard/admin');
                   setRoute({ name: 'dashboard-admin' });
                 }}
+                onOpenAnalytics={() => {
+                  navigateHash('#/dashboard/analytics');
+                  setRoute({ name: 'dashboard-analytics' });
+                }}
                 onSelectDocument={(doc) => {
                   const hash = `#/dashboard/documents/${encodeURIComponent(doc.id)}`;
                   navigateHash(hash);
                   setRoute({ name: 'dashboard-doc', docId: doc.id });
                 }}
                 onOpenVerify={handleOpenVerify}
+                onIssueRevision={(doc) => setRevisionParentDoc(doc)}
+                onQuickAcknowledge={handleQuickAcknowledge}
                 onResetDemo={handleResetDemo}
               />
             )}
@@ -348,8 +498,18 @@ export function App() {
             existingTrackingIds={documents.map((d) => d.trackingId)}
             currentUser={currentUser}
             officeSettings={officeSettings}
+            agencyUnits={agencyUnits}
             staffOfficers={staffOfficers}
             onRegistered={handleRecordRegistered}
+          />
+
+          <IssueRevisionModal
+            parentRecord={revisionParentDoc}
+            existingTrackingIds={documents.map((d) => d.trackingId)}
+            currentUser={currentUser}
+            officeSettings={officeSettings}
+            onClose={() => setRevisionParentDoc(null)}
+            onRevisionIssued={handleRevisionIssued}
           />
 
           <PersonInChargeModal

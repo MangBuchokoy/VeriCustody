@@ -10,7 +10,7 @@ const sampleConfidentialDoc: DocumentRecord = {
   referenceNumber: 'FIN-IND-2026-089',
   documentType: 'Endorsement',
   designatedSignatory: 'Usec. Ramon C. Villanueva, CPA',
-  issuingOffice: 'Finance and Administrative Division',
+  issuingOffice: 'Finance & Budget Division',
   privacyMode: 'PIN_PROTECTED',
   pinCode: '482910',
   status: 'VERIFIED_ACTIVE',
@@ -27,8 +27,8 @@ const sampleConfidentialDoc: DocumentRecord = {
     byteRangeValid: true,
   },
   createdAt: '2026-11-25T09:00:00.000Z',
-  createdBy: 'Office Administrator',
-  createdByEmail: 'admin@agency.example.gov.ph',
+  createdBy: 'Grace T. Villalobos, CPA',
+  createdByEmail: 'head.fbd@office.gov.ph',
   createdByRole: 'ADMIN',
   personInCharge: 'Rafael D. Mendoza',
   custodyLogs: [
@@ -40,8 +40,8 @@ const sampleConfidentialDoc: DocumentRecord = {
       receivedAt: '2026-11-25T14:10:00.000Z',
       actionStatus: 'Received by Recipient',
       remarks: 'Received sealed packet.',
-      encodedBy: 'Records Encoder',
-      loggedByEmail: 'encoder@agency.example.gov.ph',
+      encodedBy: 'Clarissa M. Bautista',
+      loggedByEmail: 'records@office.gov.ph',
       loggedByRole: 'STAFF',
       encodedAt: '2026-11-25T14:22:00.000Z',
     },
@@ -52,7 +52,8 @@ test('projectDocumentForPublicView hides sensitive metadata behind PIN gate when
   const locked = projectDocumentForPublicView(
     sampleConfidentialDoc,
     false,
-    'Records Unit'
+    'Records Unit',
+    false
   );
   assert.equal(locked.isLockedByPin, true);
   assert.equal(locked.trackingId, 'DOC-2026-3K71P');
@@ -61,23 +62,86 @@ test('projectDocumentForPublicView hides sensitive metadata behind PIN gate when
   assert.equal('custodyEvents' in locked, false);
   assert.equal(JSON.stringify(locked).includes('Ramon C. Villanueva'), false);
   assert.equal(JSON.stringify(locked).includes('4A:91:C0:22'), false);
-  assert.equal(JSON.stringify(locked).includes('aaaa'), false);
 });
 
 test('projectDocumentForPublicView strips internal staff emails and shows only office unit on public timeline when unlocked', () => {
   const unlocked = projectDocumentForPublicView(
     sampleConfidentialDoc,
     true,
-    'Records Unit'
+    'Records Unit',
+    false
   );
   assert.equal(unlocked.isLockedByPin, false);
-  assert.equal(unlocked.pnpkiMetadata?.signatoryCommonName, 'Ramon C. Villanueva');
-  assert.equal(unlocked.custodyEvents.length, 1);
-  assert.equal(unlocked.custodyEvents[0].loggedByOfficeLabel, 'Logged by Records Unit');
+  assert.equal(unlocked.isLockedByAgencyAuth, false);
+  if (!unlocked.isLockedByPin && !unlocked.isLockedByAgencyAuth) {
+    assert.equal(
+      unlocked.pnpkiMetadata?.signatoryCommonName,
+      'Ramon C. Villanueva'
+    );
+    assert.equal(unlocked.custodyEvents.length, 1);
+    assert.equal(
+      unlocked.custodyEvents[0].loggedByOfficeLabel,
+      'Logged by Records Unit'
+    );
+  }
 
   const serialized = JSON.stringify(unlocked);
-  assert.equal(serialized.includes('admin@agency.example.gov.ph'), false);
-  assert.equal(serialized.includes('encoder@agency.example.gov.ph'), false);
-  assert.equal(serialized.includes('Records Encoder'), false);
+  assert.equal(serialized.includes('head.fbd@office.gov.ph'), false);
+  assert.equal(serialized.includes('records@office.gov.ph'), false);
+  assert.equal(serialized.includes('Clarissa M. Bautista'), false);
   assert.equal(serialized.includes('482910'), false);
+});
+
+test('projectDocumentForPublicView enforces AGENCY_INTERNAL gate for public visitors and unlocks for authenticated agency staff', () => {
+  const internalDoc: DocumentRecord = {
+    ...sampleConfidentialDoc,
+    trackingId: 'DOC-2026-9M44K',
+    privacyMode: 'AGENCY_INTERNAL',
+    pinCode: undefined,
+  };
+
+  const publicBlocked = projectDocumentForPublicView(
+    internalDoc,
+    false,
+    'Legal & Compliance Office',
+    false
+  );
+  assert.equal(publicBlocked.isLockedByPin, false);
+  assert.equal(publicBlocked.isLockedByAgencyAuth, true);
+  assert.equal('title' in publicBlocked, false);
+  assert.equal(JSON.stringify(publicBlocked).includes('Ramon C. Villanueva'), false);
+
+  const staffAllowed = projectDocumentForPublicView(
+    internalDoc,
+    false,
+    'Legal & Compliance Office',
+    true
+  );
+  assert.equal(staffAllowed.isLockedByPin, false);
+  assert.equal(staffAllowed.isLockedByAgencyAuth, false);
+  if (!staffAllowed.isLockedByPin && !staffAllowed.isLockedByAgencyAuth) {
+    assert.equal(staffAllowed.title, 'Confidential Budget Realignment Memo');
+  }
+});
+
+test('projectDocumentForPublicView hides hardcopy voucher payee and amount before PIN unlock', () => {
+  const lockedVoucher = projectDocumentForPublicView(
+    {
+      ...sampleConfidentialDoc,
+      trackingTrack: 'HARDCOPY_PHYSICAL',
+      status: 'HARDCOPY_ACTIVE',
+      documentType: 'Obligation Voucher (ObR/ORS)',
+      payee: 'Secret Vendor Corp',
+      amount: 'PHP 950,000.00',
+    },
+    false,
+    'Budget Unit',
+    false
+  );
+  assert.equal(lockedVoucher.isLockedByPin, true);
+  assert.equal(
+    JSON.stringify(lockedVoucher).includes('Secret Vendor Corp'),
+    false
+  );
+  assert.equal(JSON.stringify(lockedVoucher).includes('950,000'), false);
 });

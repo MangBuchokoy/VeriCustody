@@ -78,7 +78,9 @@ export function lockDocumentAsVerified(
 }
 
 export function canAddCustodyLog(record: DocumentRecord): boolean {
-  return record.status === 'VERIFIED_ACTIVE';
+  return (
+    record.status === 'VERIFIED_ACTIVE' || record.status === 'HARDCOPY_ACTIVE'
+  );
 }
 
 export function appendCustodyLog(
@@ -87,7 +89,7 @@ export function appendCustodyLog(
   nowIso: string = new Date().toISOString()
 ): DocumentRecord {
   if (!canAddCustodyLog(record)) {
-    throw new Error('Custody logs can only be added once the signed PDF is verified and active.');
+    throw new Error('Custody logs can only be added once the signed PDF is verified or hardcopy tracking is active.');
   }
   if (!input.recipientOffice.trim() || !input.receivingPerson.trim()) {
     throw new Error('Recipient office and receiving person are required.');
@@ -117,6 +119,11 @@ export function appendCustodyLog(
     proofImageId: input.proofImageId,
     proofImageName: input.proofImageName,
     correctsLogId: input.correctsLogId,
+    dispatch_mode: input.dispatch_mode,
+    target_office_id: input.target_office_id,
+    target_office_code: input.target_office_code,
+    from_office_id: input.from_office_id,
+    from_office_name: input.from_office_name,
   };
 
   return {
@@ -133,8 +140,50 @@ export interface LifecycleStageItem {
 }
 
 export function getLifecycleStages(record: DocumentRecord): LifecycleStageItem[] {
-  const isVerified = record.status === 'VERIFIED_ACTIVE';
+  const isHardcopy = record.trackingTrack === 'HARDCOPY_PHYSICAL';
+  const isSuperseded = record.status === 'SUPERSEDED';
+  const isVerified = record.status === 'VERIFIED_ACTIVE' || (isSuperseded && Boolean(record.pnpkiMetadata));
+  const isActive = isVerified || record.status === 'HARDCOPY_ACTIVE' || isSuperseded;
   const hasCustodyLogs = record.custodyLogs.length > 0;
+
+  if (isHardcopy) {
+    return [
+      {
+        stage: 1,
+        label: 'Hardcopy Registered',
+        description: 'Physical voucher & particulars logged',
+        state: 'completed',
+      },
+      {
+        stage: 2,
+        label: 'QR Routing Sticker',
+        description: 'Printable folder sticker & slip ready',
+        state: 'completed',
+      },
+      {
+        stage: 3,
+        label: 'PNPKI Upload Skipped',
+        description: 'Wet-ink physical signature track',
+        state: 'completed',
+      },
+      {
+        stage: 4,
+        label: 'Chain-of-Custody',
+        description: hasCustodyLogs
+          ? `${record.custodyLogs.length} immutable ${
+              record.custodyLogs.length === 1 ? 'entry' : 'entries'
+            }`
+          : 'Ready for office receiving logs',
+        state: hasCustodyLogs ? 'completed' : 'current',
+      },
+      {
+        stage: 5,
+        label: 'Public QR Verification',
+        description: 'Live at public scan URL',
+        state: 'completed',
+      },
+    ];
+  }
 
   return [
     {
@@ -163,13 +212,13 @@ export function getLifecycleStages(record: DocumentRecord): LifecycleStageItem[]
             record.custodyLogs.length === 1 ? 'entry' : 'entries'
           }`
         : 'Ready for office receiving logs',
-      state: isVerified ? (hasCustodyLogs ? 'completed' : 'current') : 'upcoming',
+      state: isActive ? (hasCustodyLogs ? 'completed' : 'current') : 'upcoming',
     },
     {
       stage: 5,
       label: 'Public QR Verification',
-      description: isVerified ? 'Live at public scan URL' : 'Unlocks after signing',
-      state: isVerified ? 'completed' : 'upcoming',
+      description: isActive ? 'Live at public scan URL' : 'Unlocks after signing',
+      state: isActive ? 'completed' : 'upcoming',
     },
   ];
 }

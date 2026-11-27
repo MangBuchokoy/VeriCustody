@@ -6,7 +6,7 @@ import { buildVerificationUrl } from '../lib/lifecycle';
 interface QrCodePreviewProps {
   trackingId: string;
   size?: number;
-  onOpenVerify: (trackingId: string) => void;
+  onOpenVerify?: (trackingId: string) => void;
   showCaption?: boolean;
 }
 
@@ -33,9 +33,10 @@ export function QrCodePreview({
   return (
     <button
       type="button"
-      onClick={() => onOpenVerify(trackingId)}
+      onClick={() => onOpenVerify?.(trackingId)}
+      disabled={!onOpenVerify}
       aria-label={`Open public verification page for ${trackingId}`}
-      className="group inline-flex flex-col items-center gap-2 p-3 bg-white border border-slate-200 rounded-xl hover:border-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 transition-colors cursor-pointer text-left"
+      className="group inline-flex flex-col items-center gap-2 p-3 bg-white border border-slate-200 rounded-xl hover:border-slate-400 disabled:hover:border-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 transition-colors cursor-pointer disabled:cursor-default text-left"
     >
       <div
         style={{ width: size, height: size }}

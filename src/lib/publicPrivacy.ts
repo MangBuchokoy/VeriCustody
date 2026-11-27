@@ -3,6 +3,7 @@ import type {
   DocumentRecord,
   DocumentType,
   PnpkiSignatureMetadata,
+  TrackingTrack,
 } from '../types/document';
 
 export interface PublicCustodyEvent {
@@ -17,20 +18,43 @@ export interface PublicCustodyEvent {
   correctsLogId?: string;
 }
 
-export interface LockedPublicProjection {
+export interface LockedPinProjection {
   isLockedByPin: true;
+  isLockedByAgencyAuth?: false;
   trackingId: string;
+  status: DocumentRecord['status'];
+  supersededById?: string;
+  supersededAt?: string;
+}
+
+export interface LockedAgencyInternalProjection {
+  isLockedByPin: false;
+  isLockedByAgencyAuth: true;
+  trackingId: string;
+  status: DocumentRecord['status'];
+  supersededById?: string;
+  supersededAt?: string;
 }
 
 export interface UnlockedPublicProjection {
   isLockedByPin: false;
+  isLockedByAgencyAuth: false;
   trackingId: string;
+  trackingTrack: TrackingTrack;
   title: string;
   referenceNumber: string;
   documentType: DocumentType;
   issuingOffice: string;
   designatedSignatory: string;
+  payee?: string;
+  amount?: string;
+  slaHours?: number;
+  createdAt: string;
+  lockedAt?: string;
   status: DocumentRecord['status'];
+  supersededById?: string;
+  supersedesId?: string;
+  supersededAt?: string;
   signedPdfId?: string;
   signedPdfFileName?: string;
   pnpkiMetadata?: PnpkiSignatureMetadata;
@@ -38,7 +62,8 @@ export interface UnlockedPublicProjection {
 }
 
 export type PublicDocumentProjection =
-  | LockedPublicProjection
+  | LockedPinProjection
+  | LockedAgencyInternalProjection
   | UnlockedPublicProjection;
 
 export function formatPublicUnitLabel(unitTitle?: string): string {
@@ -49,12 +74,32 @@ export function formatPublicUnitLabel(unitTitle?: string): string {
 export function projectDocumentForPublicView(
   record: DocumentRecord,
   isUnlocked: boolean,
-  unitTitle?: string
+  unitTitle?: string,
+  isAgencyAuthenticated = false
 ): PublicDocumentProjection {
-  if (record.privacyMode === 'PIN_PROTECTED' && !isUnlocked) {
+  if (record.privacyMode === 'AGENCY_INTERNAL' && !isAgencyAuthenticated) {
+    return {
+      isLockedByPin: false,
+      isLockedByAgencyAuth: true,
+      trackingId: record.trackingId,
+      status: record.status,
+      supersededById: record.supersededById,
+      supersededAt: record.supersededAt,
+    };
+  }
+
+  if (
+    record.privacyMode === 'PIN_PROTECTED' &&
+    !isUnlocked &&
+    !isAgencyAuthenticated
+  ) {
     return {
       isLockedByPin: true,
+      isLockedByAgencyAuth: false,
       trackingId: record.trackingId,
+      status: record.status,
+      supersededById: record.supersededById,
+      supersededAt: record.supersededAt,
     };
   }
 
@@ -62,13 +107,23 @@ export function projectDocumentForPublicView(
 
   return {
     isLockedByPin: false,
+    isLockedByAgencyAuth: false,
     trackingId: record.trackingId,
+    trackingTrack: record.trackingTrack ?? 'DIGITAL_PNPKI',
     title: record.title,
     referenceNumber: record.referenceNumber,
     documentType: record.documentType,
     issuingOffice: record.issuingOffice,
     designatedSignatory: record.designatedSignatory,
+    payee: record.payee,
+    amount: record.amount,
+    slaHours: record.slaHours,
+    createdAt: record.createdAt,
+    lockedAt: record.lockedAt,
     status: record.status,
+    supersededById: record.supersededById,
+    supersedesId: record.supersedesId,
+    supersededAt: record.supersededAt,
     signedPdfId: record.signedPdfId,
     signedPdfFileName: record.signedPdfFileName,
     pnpkiMetadata: record.pnpkiMetadata,
@@ -79,7 +134,9 @@ export function projectDocumentForPublicView(
       receivedAt: entry.receivedAt,
       actionStatus: entry.actionStatus,
       remarks: entry.remarks,
-      loggedByOfficeLabel,
+      loggedByOfficeLabel: entry.from_office_name
+        ? formatPublicUnitLabel(entry.from_office_name)
+        : loggedByOfficeLabel,
       proofImageId: entry.proofImageId,
       correctsLogId: entry.correctsLogId,
     })),

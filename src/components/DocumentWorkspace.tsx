@@ -20,10 +20,31 @@ import {
   UserCog,
   Check,
   Loader2,
+  FolderKanban,
+  GitBranchPlus,
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Shield,
+  Building2,
+  UserCheck,
 } from 'lucide-react';
+import {
+  flattenUnitTreeForDisplay,
+  formatUnitDisplayName,
+} from '../lib/agencyDirectory';
+import {
+  acknowledgeOfficialReceipt,
+  canAcknowledgeReceipt,
+  dispatchToAgencyUnit,
+  dispatchToExternalHybrid,
+} from '../lib/custodyRouting';
+import { computeDwellStatus } from '../lib/dwellTime';
+import { computeDivisionDwellBreakdown } from '../lib/dwellTimeCalculator';
 import {
   appendCustodyLog,
   buildVerificationUrl,
+  canAddCustodyLog,
   getLifecycleStages,
   lockDocumentAsVerified,
 } from '../lib/lifecycle';
@@ -33,15 +54,22 @@ import {
   inspectPdfSignature,
   type PdfSignatureInspectionResult,
 } from '../lib/pdfSignatureParser';
+import { canIssueRevision, getRevisionAncestors } from '../lib/revisions';
+import { getScansForTrackingId } from '../lib/scanTelemetry';
 import { storageService } from '../services/storageService';
 import type {
+  AgencyUnit,
   AuthUserSession,
   CustodyActionStatus,
+  DeploymentMode,
+  DispatchMode,
   DocumentRecord,
   PnpkiSignatureMetadata,
+  ScanLogEntry,
   StaffOfficer,
 } from '../types/document';
 import { QrCodePreview } from './QrCodePreview';
+import { QrRoutingSticker } from './QrRoutingSticker';
 
 interface AiAnalysisResult {
   summary: string;
@@ -52,11 +80,17 @@ interface AiAnalysisResult {
 
 interface DocumentWorkspaceProps {
   record: DocumentRecord;
+  allDocuments?: DocumentRecord[];
   currentUser: AuthUserSession;
+  officeName: string;
+  deploymentMode?: DeploymentMode;
+  agencyUnits?: AgencyUnit[];
   staffOfficers: StaffOfficer[];
   onBack: () => void;
   onRecordUpdated: (updated: DocumentRecord) => void;
   onOpenVerify: (trackingId: string) => void;
+  onIssueRevision?: (record: DocumentRecord) => void;
+  onSelectDocumentById?: (docId: string) => void;
 }
 
 const CUSTODY_STATUSES: CustodyActionStatus[] = [
@@ -75,13 +109,37 @@ function formatDateTimeLocalDefault(): string {
 
 export function DocumentWorkspace({
   record,
+  allDocuments = [],
   currentUser,
+  officeName,
+  deploymentMode = 'SINGLE_OFFICE',
+  agencyUnits = [],
   staffOfficers,
   onBack,
   onRecordUpdated,
   onOpenVerify,
+  onIssueRevision,
+  onSelectDocumentById,
 }: DocumentWorkspaceProps) {
+  const isWholeAgency = deploymentMode === 'WHOLE_AGENCY';
+  const activeUnits = agencyUnits.filter((u) => u.is_active);
+  const flatActiveUnits = flattenUnitTreeForDisplay(agencyUnits, false);
   const stages = getLifecycleStages(record);
+  const dwell = computeDwellStatus(record);
+  const divisionBreakdown = computeDivisionDwellBreakdown(record, agencyUnits);
+  const showAckButton = canAcknowledgeReceipt(record, currentUser);
+  const isHardcopy = record.trackingTrack === 'HARDCOPY_PHYSICAL';
+  const revisionAncestors = getRevisionAncestors(record, allDocuments);
+  const childRevisionDoc = record.supersededById
+    ? allDocuments.find(
+        (d) => d.trackingId.toUpperCase() === record.supersededById!.toUpperCase()
+      )
+    : undefined;
+
+  const [scanLogs, setScanLogs] = useState<ScanLogEntry[]>(() =>
+    getScansForTrackingId(storageService.listScanLogs(), record.trackingId)
+  );
+  const [showScanDrawer, setShowScanDrawer] = useState(false);
 
   // Person in Charge inline edit
   const [isEditingPic, setIsEditingPic] = useState(false);
@@ -115,11 +173,21 @@ export function DocumentWorkspace({
   const [isInspecting, setIsInspecting] = useState(false);
 
   // Stage 4: Append-Only Custody Form
+  const [dispatchMode, setDispatchMode] = useState<DispatchMode>(
+    isWholeAgency && activeUnits.length > 0 ? 'AGENCY_UNIT' : 'EXTERNAL_HYBRID'
+  );
+  const [targetUnitId, setTargetUnitId] = useState<string>(
+    () =>
+      activeUnits.find((u) => u.id !== record.current_office_id)?.id ||
+      activeUnits[0]?.id ||
+      ''
+  );
   const [recipientOffice, setRecipientOffice] = useState('');
   const [receivingPerson, setReceivingPerson] = useState('');
   const [receivedAt, setReceivedAt] = useState(formatDateTimeLocalDefault);
-  const [actionStatus, setActionStatus] =
-    useState<CustodyActionStatus>('Released');
+  const [actionStatus, setActionStatus] = useState<CustodyActionStatus>(
+    isWholeAgency ? 'Forwarded' : 'Released'
+  );
   const [remarks, setRemarks] = useState('');
   const [proofFile, setProofFile] = useState<{
     name: string;
@@ -130,6 +198,7 @@ export function DocumentWorkspace({
     undefined
   );
   const [custodyError, setCustodyError] = useState('');
+  const [ackFeedback, setAckFeedback] = useState('');
 
   // Proof thumbnail viewer modal
   const [modalImage, setModalImage] = useState<{
@@ -176,7 +245,19 @@ export function DocumentWorkspace({
     setPicError('');
     setAiResult(null);
     setAiError('');
-  }, [record.id, record.personInCharge, record.createdBy]);
+    setAckFeedback('');
+    setDispatchMode(
+      isWholeAgency && activeUnits.length > 0 ? 'AGENCY_UNIT' : 'EXTERNAL_HYBRID'
+    );
+    setTargetUnitId(
+      activeUnits.find((u) => u.id !== record.current_office_id)?.id ||
+        activeUnits[0]?.id ||
+        ''
+    );
+    setScanLogs(
+      getScansForTrackingId(storageService.listScanLogs(), record.trackingId)
+    );
+  }, [record.id, record.trackingId, record.personInCharge, record.createdBy, isWholeAgency]);
 
   // Recompute simulated metadata if user toggles Test Mode
   useEffect(() => {
@@ -307,11 +388,53 @@ export function DocumentWorkspace({
     });
   }
 
+  async function handleAcknowledgeOfficialReceipt() {
+    setCustodyError('');
+    setAckFeedback('');
+    try {
+      const updated = acknowledgeOfficialReceipt(record, currentUser);
+      storageService.saveDocument(updated);
+      storageService.appendAuditLog({
+        actorEmail: currentUser.email,
+        actorRole: currentUser.role,
+        actionType: 'RECEIPT_ACKNOWLEDGED',
+        trackingId: record.trackingId,
+        targetSummary: `${currentUser.office_code} — ${currentUser.office_name}`,
+        details: `Official digital receipt acknowledged by ${currentUser.name} (${currentUser.office_code}).`,
+      });
+      onRecordUpdated(updated);
+      setAckFeedback(
+        `Digital receipt acknowledged for ${currentUser.office_code} — ${currentUser.office_name}.`
+      );
+    } catch (err) {
+      setCustodyError(
+        err instanceof Error ? err.message : 'Unable to acknowledge receipt.'
+      );
+    }
+  }
+
   async function handleAddCustodySubmit(e: FormEvent) {
     e.preventDefault();
     setCustodyError('');
-    if (!recipientOffice.trim() || !receivingPerson.trim()) {
-      setCustodyError('Recipient Office / Division and Name of Receiving Person are required.');
+    const useAgencyUnit =
+      isWholeAgency &&
+      dispatchMode === 'AGENCY_UNIT' &&
+      !correctsLogId &&
+      activeUnits.length > 0;
+
+    const chosenTargetUnit = useAgencyUnit
+      ? activeUnits.find((u) => u.id === targetUnitId)
+      : undefined;
+
+    if (useAgencyUnit && !chosenTargetUnit) {
+      setCustodyError('Please select an active destination agency division.');
+      return;
+    }
+
+    if (!useAgencyUnit && (!recipientOffice.trim() || !receivingPerson.trim())) {
+      setCustodyError(
+        'Recipient Office / Division and Name of Receiving Person are required.'
+      );
       return;
     }
 
@@ -333,19 +456,68 @@ export function DocumentWorkspace({
         ? new Date(receivedAt).toISOString()
         : new Date().toISOString();
 
-      const updated = appendCustodyLog(record, {
-        recipientOffice: recipientOffice.trim(),
-        receivingPerson: receivingPerson.trim(),
-        receivedAt: isoTimestamp,
-        actionStatus,
-        remarks: remarks.trim(),
-        encodedBy: currentUser.name,
-        loggedByEmail: currentUser.email,
-        loggedByRole: currentUser.role,
-        proofImageId,
-        proofImageName,
-        correctsLogId,
-      });
+      const fromUnit =
+        agencyUnits.find((u) => u.id === currentUser.office_id) ?? null;
+
+      let updated: DocumentRecord;
+      let summaryOffice = recipientOffice.trim();
+      let summaryPerson = receivingPerson.trim();
+
+      if (useAgencyUnit && chosenTargetUnit) {
+        summaryOffice = `${chosenTargetUnit.code} — ${chosenTargetUnit.name}`;
+        summaryPerson =
+          receivingPerson.trim() ||
+          chosenTargetUnit.head_name ||
+          `${chosenTargetUnit.code} Receiving Desk`;
+        updated = dispatchToAgencyUnit(
+          record,
+          chosenTargetUnit,
+          {
+            receivingPerson: summaryPerson,
+            receivedAt: isoTimestamp,
+            actionStatus,
+            remarks: remarks.trim(),
+            encodedBy: currentUser.name,
+            loggedByEmail: currentUser.email,
+            loggedByRole: currentUser.role,
+            proofImageId,
+            proofImageName,
+          },
+          fromUnit
+        );
+      } else if (isWholeAgency) {
+        updated = dispatchToExternalHybrid(
+          record,
+          {
+            recipientOffice: recipientOffice.trim(),
+            receivingPerson: receivingPerson.trim(),
+            receivedAt: isoTimestamp,
+            actionStatus,
+            remarks: remarks.trim(),
+            encodedBy: currentUser.name,
+            loggedByEmail: currentUser.email,
+            loggedByRole: currentUser.role,
+            proofImageId,
+            proofImageName,
+            correctsLogId,
+          },
+          fromUnit
+        );
+      } else {
+        updated = appendCustodyLog(record, {
+          recipientOffice: recipientOffice.trim(),
+          receivingPerson: receivingPerson.trim(),
+          receivedAt: isoTimestamp,
+          actionStatus,
+          remarks: remarks.trim(),
+          encodedBy: currentUser.name,
+          loggedByEmail: currentUser.email,
+          loggedByRole: currentUser.role,
+          proofImageId,
+          proofImageName,
+          correctsLogId,
+        });
+      }
 
       storageService.saveDocument(updated);
       storageService.appendAuditLog({
@@ -353,10 +525,16 @@ export function DocumentWorkspace({
         actorRole: currentUser.role,
         actionType: correctsLogId ? 'CUSTODY_CORRECTION' : 'CUSTODY_LOGGED',
         trackingId: record.trackingId,
-        targetSummary: recipientOffice.trim(),
+        targetSummary: summaryOffice,
         details: correctsLogId
-          ? `Appended correction note referencing ${correctsLogId}: ${remarks.trim() || actionStatus}`
-          : `Recorded ${actionStatus} by ${receivingPerson.trim()}.`,
+          ? `Appended correction note referencing ${correctsLogId}: ${
+              remarks.trim() || actionStatus
+            }`
+          : useAgencyUnit
+          ? `Routed to ${summaryOffice} (${actionStatus}${
+              updated.pending_acknowledgment ? ' · Pending Digital Ack' : ''
+            }).`
+          : `Recorded ${actionStatus} by ${summaryPerson}.`,
       });
       onRecordUpdated(updated);
 
@@ -364,7 +542,7 @@ export function DocumentWorkspace({
       setRecipientOffice('');
       setReceivingPerson('');
       setReceivedAt(formatDateTimeLocalDefault());
-      setActionStatus('Received by Recipient');
+      setActionStatus(isWholeAgency ? 'Forwarded' : 'Received by Recipient');
       setRemarks('');
       setProofFile(null);
       setCorrectsLogId(undefined);
@@ -503,13 +681,79 @@ export function DocumentWorkspace({
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>PIN Protected (PIN: <span className="font-mono tabular-nums">{record.pinCode}</span>)</span>
               </span>
+            ) : record.privacyMode === 'AGENCY_INTERNAL' ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-indigo-800">
+                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Agency Internal</span>
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1 font-medium text-emerald-800">
                 <Globe className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Public Access</span>
               </span>
             )}
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setShowScanDrawer((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold transition-colors cursor-pointer"
+            >
+              <Activity className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <span>
+                {scanLogs.length} External {scanLogs.length === 1 ? 'Scan' : 'Scans'}
+              </span>
+              {showScanDrawer ? (
+                <ChevronUp className="w-3 h-3" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              )}
+            </button>
           </div>
+
+          {showScanDrawer && (
+            <div className="mt-2 p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5 max-w-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">
+                  Scan Activity — External QR Verification Telemetry
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Excludes internal logged-in staff scans
+                </span>
+              </div>
+              {scanLogs.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No external public QR scans recorded for {record.trackingId} yet.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100 max-h-44 overflow-y-auto text-xs">
+                  {scanLogs.map((scan) => (
+                    <li
+                      key={scan.id}
+                      className="py-1.5 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-800">
+                          {scan.device_type}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            scan.pin_verified
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {scan.pin_verified ? 'Verified View' : 'PIN Unverified'}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        {new Date(scan.scanned_at).toLocaleString('en-PH')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {isEditingPic && (
             <form
@@ -564,7 +808,17 @@ export function DocumentWorkspace({
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {canIssueRevision(record) && onIssueRevision && (
+            <button
+              type="button"
+              onClick={() => onIssueRevision(record)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <GitBranchPlus className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+              <span>Issue Revised Version</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenVerify(record.trackingId)}
@@ -575,6 +829,186 @@ export function DocumentWorkspace({
           </button>
         </div>
       </div>
+
+      {/* Superseded / Revision Lineage Banner */}
+      {record.status === 'SUPERSEDED' && record.supersededById && (
+        <section
+          role="alert"
+          className="rounded-xl px-4 py-3.5 border border-amber-300 bg-amber-50 text-amber-950 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+            <div>
+              <strong>SUPERSEDED RECORD:</strong> This document was superseded by{' '}
+              <span className="font-mono font-bold">{record.supersededById}</span>
+              {record.supersededAt
+                ? ` on ${new Date(record.supersededAt).toLocaleString('en-PH')}`
+                : ''}
+              . No further custody logs may be appended here.
+            </div>
+          </div>
+          {childRevisionDoc && onSelectDocumentById && (
+            <button
+              type="button"
+              onClick={() => onSelectDocumentById(childRevisionDoc.id)}
+              className="px-3 py-1.5 font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg whitespace-nowrap cursor-pointer"
+            >
+              Open Active Revision ({childRevisionDoc.trackingId})
+            </button>
+          )}
+        </section>
+      )}
+
+      {revisionAncestors.length > 0 && (
+        <div className="rounded-lg px-4 py-2.5 bg-slate-100 border border-slate-200 text-xs text-slate-700 flex flex-wrap items-center gap-2">
+          <GitBranchPlus className="w-3.5 h-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+          <span className="font-semibold">Revision History:</span>
+          {revisionAncestors.map((anc) => (
+            <button
+              key={anc.id}
+              type="button"
+              onClick={() => onSelectDocumentById?.(anc.id)}
+              className="font-mono font-semibold text-slate-900 underline underline-offset-2 hover:text-emerald-700 cursor-pointer"
+            >
+              {anc.trackingId} (Superseded)
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Dwell-Time Aging & R.A. 11032 SLA Banner */}
+      <section
+        aria-label="Current Location and Turnaround Status"
+        className={`rounded-xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 text-xs ${
+          dwell.isOverdue
+            ? 'bg-rose-50 border-rose-200 text-rose-950'
+            : dwell.isWarning
+            ? 'bg-amber-50 border-amber-200 text-amber-950'
+            : dwell.isCompleted
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+            : 'bg-slate-100 border-slate-200 text-slate-800'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          {dwell.isOverdue ? (
+            <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" aria-hidden="true" />
+          ) : dwell.isCompleted ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+          ) : (
+            <Clock className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+          )}
+          <div>
+            <span className="font-bold">
+              {record.status === 'SUPERSEDED'
+                ? 'SUPERSEDED ARCHIVE: '
+                : dwell.isOverdue
+                ? 'OVERDUE BOTTLENECK (R.A. 11032): '
+                : dwell.isWarning
+                ? 'APPROACHING SLA THRESHOLD: '
+                : dwell.isCompleted
+                ? 'ROUTING COMPLETED: '
+                : 'CURRENT LOCATION: '}
+            </span>
+            <span className="font-semibold">{dwell.summaryLabel}</span>
+            {record.payee && (
+              <span className="text-slate-700 ml-2">
+                · Payee: <strong>{record.payee}</strong>
+                {record.amount ? ` (${record.amount})` : ''}
+              </span>
+            )}
+          </div>
+        </div>
+        <span className="font-mono text-[11px] font-semibold whitespace-nowrap">
+          SLA Target: {dwell.slaHours}h ({Math.round(dwell.slaHours / 24)}d)
+        </span>
+      </section>
+
+      {/* Two-Way Digital Receipt Acknowledgment Banner */}
+      {(showAckButton || ackFeedback) && (
+        <section
+          role="region"
+          aria-label="Digital Receipt Acknowledgment"
+          className="rounded-xl px-4 py-3.5 border border-amber-300 bg-amber-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          {ackFeedback ? (
+            <div className="flex items-center gap-2 font-semibold text-emerald-900">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span>{ackFeedback}</span>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-start gap-2.5 text-amber-950">
+                <UserCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <strong>Awaiting Official Receipt Acknowledgment ({currentUser.office_code}):</strong>{' '}
+                  This document was routed to <strong>{record.pending_target_office_name || currentUser.office_name}</strong>. Stamp official receipt to attribute custody to your unit.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAcknowledgeOfficialReceipt}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>Acknowledge Official Receipt</span>
+              </button>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Division Turnaround / Dwell Time Summary Strip */}
+      {divisionBreakdown.length > 0 && (
+        <section
+          aria-label="Division Turnaround and Dwell Time"
+          className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-slate-900 flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+              <span>Division Turnaround / Dwell Time</span>
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Highlights division holds exceeding 48h
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {divisionBreakdown.map((seg, idx) => (
+              <div key={`${seg.unitCode}-${idx}`} className="flex items-center gap-2">
+                {idx > 0 && (
+                  <span className="text-slate-300 font-mono text-xs" aria-hidden="true">
+                    →
+                  </span>
+                )}
+                <div
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 ${
+                    seg.isOver48h
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : seg.isPendingAck
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : seg.isCurrentHold
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <span className="font-mono font-bold">{seg.unitCode}</span>
+                  <span className="opacity-75 truncate max-w-[160px]">
+                    {seg.displayName}
+                  </span>
+                  <span className="font-mono font-bold tabular-nums">
+                    {seg.formattedDuration}
+                  </span>
+                  {seg.isPendingAck && (
+                    <span className="text-[10px] font-bold uppercase tracking-wide">
+                      (Pending Ack)
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 5-Stage Lifecycle Stepper */}
       <section
@@ -619,113 +1053,161 @@ export function DocumentWorkspace({
 
       {/* Main Two-Column Operational Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Stage 2 (QR Stamp) + Stage 3 (PNPKI Signature Inspection) */}
+        {/* Left Column: Stage 2 (QR Stamp or Sticker) + Stage 3 (PNPKI or Hardcopy Track) */}
         <div className="lg:col-span-5 space-y-6">
-          {/* Stage 2: QR Footer Stamped PDF */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900">
-                Stage 2: QR-Stamped Draft PDF
-              </h2>
-              <span className="text-xs font-medium text-emerald-800">
-                Stamped Ready
-              </span>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-start gap-4">
-              <QrCodePreview
-                trackingId={record.trackingId}
-                size={120}
+          {isHardcopy ? (
+            <>
+              <QrRoutingSticker
+                record={record}
+                officeName={officeName}
                 onOpenVerify={onOpenVerify}
-                showCaption={false}
               />
-              <div className="space-y-2 text-xs text-slate-600 min-w-0 flex-1">
-                <div>
-                  <span className="text-slate-500 block">Tracking ID</span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenVerify(record.trackingId)}
-                    className="font-mono font-bold text-sm text-slate-900 hover:underline cursor-pointer tabular-nums"
-                  >
-                    {record.trackingId}
-                  </button>
-                </div>
-                {record.privacyMode === 'PIN_PROTECTED' && record.pinCode && (
-                  <div>
-                    <span className="text-slate-500 block">Verification PIN</span>
-                    <span className="font-mono font-bold text-sm text-amber-800 tabular-nums">
-                      {record.pinCode}
-                    </span>
-                  </div>
-                )}
-                <div>
-                  <span className="text-slate-500 block">Stamp Placement</span>
-                  <span className="text-slate-800 font-medium capitalize">
-                    {record.stampPosition.replace('-', ' ')} ·{' '}
-                    {record.stampScope === 'page-1' ? 'Page 1 only' : 'All pages'}
+
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <FolderKanban className="w-4 h-4 text-indigo-700" aria-hidden="true" />
+                    <span>Stage 3: Hardcopy Track Active</span>
+                  </h2>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-800">
+                    <CheckCircle2 className="w-4 h-4 text-indigo-700" aria-hidden="true" />
+                    <span>.p12 Skipped</span>
                   </span>
                 </div>
-                <div className="truncate text-[11px] font-mono text-slate-500" title={verifyUrl}>
-                  {verifyUrl}
+
+                <div className="p-3.5 rounded-lg bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 leading-relaxed">
+                  Physical voucher tracking is enabled. Mandatory PNPKI <span className="font-mono">.p12</span> signature verification is bypassed so units can immediately record physical folder handoffs in Stage 4.
                 </div>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() =>
-                  handleDownloadBlob(
-                    record.stampedPdfId,
-                    `${record.trackingId}-QR-Stamped.pdf`
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Download QR-Stamped PDF</span>
-              </button>
-              {stampedPdfUrl && (
-                <button
-                  type="button"
-                  onClick={() => setShowStampedPreview((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{showStampedPreview ? 'Hide Preview' : 'Preview Stamped PDF'}</span>
-                </button>
-              )}
-            </div>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                  <div>
+                    <dt className="text-slate-500">Payee / Claimant</dt>
+                    <dd className="font-semibold text-slate-900 mt-0.5">
+                      {record.payee || '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Amount</dt>
+                    <dd className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
+                      {record.amount || '—'}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-slate-500">Certifying Officer / Signatory</dt>
+                    <dd className="font-medium text-slate-800 mt-0.5">
+                      {record.designatedSignatory}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            </>
+          ) : (
+            <>
+              {/* Stage 2: QR Footer Stamped PDF */}
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Stage 2: QR-Stamped Draft PDF
+                  </h2>
+                  <span className="text-xs font-medium text-emerald-800">
+                    Stamped Ready
+                  </span>
+                </div>
 
-            {showStampedPreview && stampedPdfUrl && (
-              <div className="border border-slate-200 rounded-lg overflow-hidden bg-slate-100 h-80">
-                <iframe
-                  title={`Stamped PDF preview for ${record.trackingId}`}
-                  src={stampedPdfUrl}
-                  className="w-full h-full"
-                />
-              </div>
-            )}
-          </section>
+                <div className="flex flex-col sm:flex-row items-start gap-4">
+                  <QrCodePreview
+                    trackingId={record.trackingId}
+                    size={120}
+                    onOpenVerify={onOpenVerify}
+                    showCaption={false}
+                  />
+                  <div className="space-y-2 text-xs text-slate-600 min-w-0 flex-1">
+                    <div>
+                      <span className="text-slate-500 block">Tracking ID</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenVerify(record.trackingId)}
+                        className="font-mono font-bold text-sm text-slate-900 hover:underline cursor-pointer tabular-nums"
+                      >
+                        {record.trackingId}
+                      </button>
+                    </div>
+                    {record.privacyMode === 'PIN_PROTECTED' && record.pinCode && (
+                      <div>
+                        <span className="text-slate-500 block">Verification PIN</span>
+                        <span className="font-mono font-bold text-sm text-amber-800 tabular-nums">
+                          {record.pinCode}
+                        </span>
+                      </div>
+                    )}
+                    <div>
+                      <span className="text-slate-500 block">Stamp Placement</span>
+                      <span className="text-slate-800 font-medium capitalize">
+                        {record.stampPosition.replace('-', ' ')} ·{' '}
+                        {record.stampScope === 'page-1' ? 'Page 1 only' : 'All pages'}
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] font-mono text-slate-500" title={verifyUrl}>
+                      {verifyUrl}
+                    </div>
+                  </div>
+                </div>
 
-          {/* Stage 3: PNPKI Signed PDF Upload & Cryptographic Inspection */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900">
-                Stage 3: PNPKI Signature & Lock
-              </h2>
-              {record.status === 'VERIFIED_ACTIVE' ? (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
-                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  <span>Verified & Locked</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
-                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Awaiting Signed PDF</span>
-                </span>
-              )}
-            </div>
+                <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDownloadBlob(
+                        record.stampedPdfId,
+                        `${record.trackingId}-QR-Stamped.pdf`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Download QR-Stamped PDF</span>
+                  </button>
+                  {stampedPdfUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setShowStampedPreview((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{showStampedPreview ? 'Hide Preview' : 'Preview Stamped PDF'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {showStampedPreview && stampedPdfUrl && (
+                  <div className="border border-slate-200 rounded-lg overflow-hidden bg-slate-100 h-80">
+                    <iframe
+                      title={`Stamped PDF preview for ${record.trackingId}`}
+                      src={stampedPdfUrl}
+                      className="w-full h-full"
+                    />
+                  </div>
+                )}
+              </section>
+
+              {/* Stage 3: PNPKI Signed PDF Upload & Cryptographic Inspection */}
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Stage 3: PNPKI Signature & Lock
+                  </h2>
+                  {record.status === 'VERIFIED_ACTIVE' ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
+                      <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                      <span>Verified & Locked</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Awaiting Signed PDF</span>
+                    </span>
+                  )}
+                </div>
 
             {record.status === 'VERIFIED_ACTIVE' && record.pnpkiMetadata ? (
               <div className="space-y-4">
@@ -935,6 +1417,8 @@ export function DocumentWorkspace({
               </div>
             )}
           </section>
+            </>
+          )}
         </div>
 
         {/* Right Column: AI Assistant & Stage 4 Append-Only Chain-of-Custody */}
@@ -1017,7 +1501,7 @@ export function DocumentWorkspace({
                     <div className="font-semibold text-slate-900">Draft Routing / Custody Remark</div>
                     <p className="text-slate-700 mt-0.5 italic">“{aiResult.draftRoutingNote}”</p>
                   </div>
-                  {record.status === 'VERIFIED_ACTIVE' && (
+                  {canAddCustodyLog(record) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1057,7 +1541,7 @@ export function DocumentWorkspace({
               )}
             </div>
 
-            {record.status !== 'VERIFIED_ACTIVE' ? (
+            {!canAddCustodyLog(record) ? (
               <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
                 Complete Stage 3 (Verify & Lock Signed PDF) before encoding physical or email receiving logs.
               </div>
@@ -1072,36 +1556,112 @@ export function DocumentWorkspace({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="custody-office"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
-                    >
-                      Recipient Office / Division <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      id="custody-office"
-                      type="text"
-                      value={recipientOffice}
-                      onChange={(e) => setRecipientOffice(e.target.value)}
-                      placeholder="e.g., Budget & Management Division"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
-                    />
+                {isWholeAgency && !correctsLogId && (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+                    <span className="block text-xs font-semibold text-slate-800">
+                      Target Unit Routing Mode
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDispatchMode('AGENCY_UNIT')}
+                        className={`p-2.5 rounded-lg border text-left text-xs cursor-pointer transition-colors ${
+                          dispatchMode === 'AGENCY_UNIT'
+                            ? 'border-slate-900 bg-white font-semibold text-slate-900 shadow-2xs'
+                            : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        <div>Registered Agency Division</div>
+                        <div className="text-[11px] font-normal text-slate-500 mt-0.5">
+                          Requires two-way digital receipt acknowledgment
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDispatchMode('EXTERNAL_HYBRID')}
+                        className={`p-2.5 rounded-lg border text-left text-xs cursor-pointer transition-colors ${
+                          dispatchMode === 'EXTERNAL_HYBRID'
+                            ? 'border-slate-900 bg-white font-semibold text-slate-900 shadow-2xs'
+                            : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        <div>External / Un-onboarded Office (Hybrid)</div>
+                        <div className="text-[11px] font-normal text-slate-500 mt-0.5">
+                          Free-text recipient + logbook photo proof
+                        </div>
+                      </button>
+                    </div>
                   </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {isWholeAgency &&
+                  dispatchMode === 'AGENCY_UNIT' &&
+                  !correctsLogId &&
+                  flatActiveUnits.length > 0 ? (
+                    <div>
+                      <label
+                        htmlFor="custody-target-unit"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Destination Agency Division <span className="text-rose-600">*</span>
+                      </label>
+                      <select
+                        id="custody-target-unit"
+                        value={targetUnitId}
+                        onChange={(e) => setTargetUnitId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      >
+                        {flatActiveUnits.map(({ unit, depth }) => (
+                          <option key={unit.id} value={unit.id}>
+                            {'\u00A0\u00A0'.repeat(depth * 2)}
+                            {unit.code} — {unit.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="custody-office"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Recipient Office / Division <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="custody-office"
+                        type="text"
+                        value={recipientOffice}
+                        onChange={(e) => setRecipientOffice(e.target.value)}
+                        placeholder="e.g., DBM Regional Office III / External"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label
                       htmlFor="custody-person"
                       className="block text-xs font-semibold text-slate-700 mb-1"
                     >
-                      Name of Receiving Person <span className="text-rose-600">*</span>
+                      Name of Receiving Person{' '}
+                      {!(
+                        isWholeAgency &&
+                        dispatchMode === 'AGENCY_UNIT' &&
+                        !correctsLogId
+                      ) && <span className="text-rose-600">*</span>}
                     </label>
                     <input
                       id="custody-person"
                       type="text"
                       value={receivingPerson}
                       onChange={(e) => setReceivingPerson(e.target.value)}
-                      placeholder="e.g., Juan M. Dela Cruz"
+                      placeholder={
+                        isWholeAgency &&
+                        dispatchMode === 'AGENCY_UNIT' &&
+                        !correctsLogId
+                          ? 'Optional (defaults to Division Head / Desk)'
+                          : 'e.g., Juan M. Dela Cruz'
+                      }
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                     />
                   </div>
@@ -1110,7 +1670,7 @@ export function DocumentWorkspace({
                       htmlFor="custody-datetime"
                       className="block text-xs font-semibold text-slate-700 mb-1"
                     >
-                      Date & Time Received
+                      Date &amp; Time Received
                     </label>
                     <input
                       id="custody-datetime"
@@ -1247,7 +1807,16 @@ export function DocumentWorkspace({
                           )}
                         </div>
                         <div className="text-sm font-semibold text-slate-900 mt-1">
-                          {entry.recipientOffice}
+                          {formatUnitDisplayName(
+                            entry.recipientOffice,
+                            entry.target_office_id,
+                            agencyUnits
+                          )}
+                          {entry.target_office_code && (
+                            <span className="ml-1.5 font-mono text-[11px] font-bold text-slate-500">
+                              [{entry.target_office_code}]
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-600 mt-0.5">
                           Received by <strong>{entry.receivingPerson}</strong> ·{' '}
@@ -1290,6 +1859,7 @@ export function DocumentWorkspace({
                           type="button"
                           onClick={() => {
                             setCorrectsLogId(entry.id);
+                            setDispatchMode('EXTERNAL_HYBRID');
                             setRecipientOffice(entry.recipientOffice);
                             setReceivingPerson(entry.receivingPerson);
                             setActionStatus(entry.actionStatus);

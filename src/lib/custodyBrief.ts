@@ -37,26 +37,42 @@ export function buildDocumentBrief(input: CustodyBriefInput): CustodyBriefResult
   const refPart = input.referenceNumber ? ` (Ref: ${input.referenceNumber})` : '';
 
   const complianceCheck =
-    status === 'VERIFIED_ACTIVE' || status === 'ARCHIVED'
+    status === 'VERIFIED_ACTIVE'
       ? `R.A. 8792 satisfied: PNPKI signature is verified and locked under ${signatory}. R.A. 10173 ${
           privacy === 'PIN_PROTECTED'
             ? 'safeguards enabled via 6-digit PIN redaction before public disclosure.'
             : 'public verification mode active with unit-only timeline attribution.'
         }`
+      : status === 'HARDCOPY_ACTIVE'
+      ? `Hardcopy Physical Track active under wet-ink signature of ${signatory}. R.A. 10173 ${
+          privacy === 'PIN_PROTECTED'
+            ? 'safeguards enabled via 6-digit PIN redaction before public disclosure.'
+            : 'public QR sticker tracking active with unit-only timeline attribution.'
+        }`
+      : status === 'SUPERSEDED'
+      ? `Document has been SUPERSEDED by a newer revision. External QR scanners are warned to switch to the active replacement version.`
       : `R.A. 8792 pending: Document is still in ${status} and awaits verified PNPKI signature upload before external release. R.A. 10173 mode is set to ${privacy}.`;
 
   let nextRecommendedAction = '';
   let draftRoutingNote = '';
 
-  if (status === 'DRAFT_STAMPED') {
+  if (status === 'SUPERSEDED') {
+    nextRecommendedAction = `Do not route or append new custody entries to this superseded copy. Refer recipients to the active revision.`;
+    draftRoutingNote = `Superseded record (${input.trackingId}); superseded by revised issuance.`;
+  } else if (status === 'DRAFT_STAMPED') {
     nextRecommendedAction = `Download the QR-stamped PDF, route to ${signatory} for PNPKI (.p12) signing, then upload the signed PDF in Stage 3 (Person in Charge: ${pic}).`;
     draftRoutingNote = `Endorsed for PNPKI digital signing by ${signatory} prior to official release under ${input.trackingId}.`;
   } else if (status === 'ARCHIVED') {
     nextRecommendedAction = `Record is archived. Retain the locked signed PDF and custody logbook proofs for audit inspection.`;
     draftRoutingNote = `Filed for permanent archival under ${input.trackingId}; chain-of-custody and PNPKI verification complete.`;
   } else if (!latestLog) {
-    nextRecommendedAction = `PNPKI signature is verified and locked. Encode the initial Stage 4 Chain-of-Custody dispatch entry once transmitted from ${office}.`;
-    draftRoutingNote = `Verified ${docType}${refPart} (${input.trackingId}) released from ${office} for official routing and receiving acknowledgment.`;
+    nextRecommendedAction =
+      status === 'HARDCOPY_ACTIVE'
+        ? `Print and attach the QR Routing Sticker to the physical folder, then encode the initial Stage 4 Chain-of-Custody dispatch entry once transmitted from ${office}.`
+        : `PNPKI signature is verified and locked. Encode the initial Stage 4 Chain-of-Custody dispatch entry once transmitted from ${office}.`;
+    draftRoutingNote = `${
+      status === 'HARDCOPY_ACTIVE' ? 'Physical hardcopy' : 'Verified'
+    } ${docType}${refPart} (${input.trackingId}) released from ${office} for official routing and receiving acknowledgment.`;
   } else {
     nextRecommendedAction = `Latest handoff recorded as ${latestLog.actionStatus || 'LOGGED'} to ${
       latestLog.recipientOffice || 'recipient unit'

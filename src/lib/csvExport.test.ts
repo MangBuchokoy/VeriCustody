@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeCsvCell, generateDocumentsCsv } from './csvExport';
-import type { DocumentRecord } from '../types/document';
+import {
+  escapeCsvCell,
+  generateDocumentsCsv,
+  generateMasterLogCsv,
+} from './csvExport';
+import type { DocumentRecord, ScanLogEntry } from '../types/document';
 
 test('escapeCsvCell quotes commas, double quotes, and neutralizes formula prefixes', () => {
   assert.equal(escapeCsvCell('Simple Text'), 'Simple Text');
@@ -71,13 +75,62 @@ test('generateDocumentsCsv exports headers, latest custody status, and omits PIN
     },
   ];
 
-  const csv = generateDocumentsCsv(docs);
+  const csv = generateDocumentsCsv(docs, Date.parse('2026-11-24T12:00:00.000Z'));
   const lines = csv.split('\r\n');
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /^Tracking ID,Reference Number,Document Title/);
+  assert.match(
+    lines[0],
+    /^Tracking ID,Tracking Track,Reference Number,Document Title/
+  );
   assert.match(lines[1], /"Hybrid Work, Policy ""Q4"""/);
   assert.match(lines[1], /Elena G\. Navarro/);
+  assert.match(lines[1], /HRD Division,2h 18m,ON TRACK/);
   assert.match(lines[1], /2,Received by Recipient,HRD Division,Arlene Magbanua/);
   assert.doesNotMatch(lines[1], /482910/);
   assert.match(lines[2], /0,No Custody Logs Yet/);
+
+  const scans: ScanLogEntry[] = [
+    {
+      id: 'S1',
+      tracking_id: 'DOC-2026-8F92A',
+      scanned_at: '2026-11-24T10:00:00.000Z',
+      device_type: 'Mobile iOS',
+      pin_verified: true,
+    },
+  ];
+  const masterCsv = generateMasterLogCsv(
+    docs,
+    scans,
+    Date.parse('2026-11-24T12:00:00.000Z')
+  );
+  const masterLines = masterCsv.split('\r\n');
+  assert.match(
+    masterLines[0],
+    /^Tracking ID,Revision Status,Reference No\.,Document Title,Type,Privacy Mode,PNPKI Signatory,Signature Status,Total External Scans,Created Date,Latest Custody Status,Turnaround Duration,Flattened Chain-of-Custody History$/
+  );
+  assert.match(masterLines[1], /,1,2026-11-24T08:12:00\.000Z,Received by Recipient,1h 30m \(1\.5h\),/);
+  assert.doesNotMatch(masterLines[1], /482910/);
+
+  const wholeAgencyCsv = generateMasterLogCsv(
+    docs,
+    scans,
+    Date.parse('2026-11-24T12:00:00.000Z'),
+    {
+      deploymentMode: 'WHOLE_AGENCY',
+      agencyUnits: [
+        {
+          id: 'u-hrd',
+          code: 'HRD',
+          name: 'HRD Division',
+          unit_type: 'DIVISION',
+          parent_office_id: null,
+          is_active: true,
+          updated_at: '2026-11-24T00:00:00.000Z',
+        },
+      ],
+    }
+  );
+  const wholeLines = wholeAgencyCsv.split('\r\n');
+  assert.match(wholeLines[0], /,Turnaround Duration,Division Dwell-Time Breakdown,Flattened Chain-of-Custody History$/);
+  assert.match(wholeLines[1], /HRD: 2h 18m \[Active Hold\]/);
 });

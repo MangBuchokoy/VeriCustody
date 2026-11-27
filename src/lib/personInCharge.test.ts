@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   assignDocumentPersonInCharge,
   filterDocumentsByQuery,
+  getAccessibleDocumentsForUser,
+  matchesDocumentDateRange,
   upsertStaffOfficer,
 } from './personInCharge';
 import type { DocumentRecord, StaffOfficer } from '../types/document';
@@ -29,7 +31,7 @@ const sampleDocs: DocumentRecord[] = [
     status: 'VERIFIED_ACTIVE',
     stampPosition: 'bottom-right',
     stampScope: 'page-1',
-    createdAt: '2026-11-24T08:00:00Z',
+    createdAt: '2026-11-24T12:00:00Z',
     createdBy: 'Clarissa M. Bautista',
     personInCharge: 'Clarissa M. Bautista',
     custodyLogs: [],
@@ -47,7 +49,7 @@ const sampleDocs: DocumentRecord[] = [
     status: 'DRAFT_STAMPED',
     stampPosition: 'bottom-center',
     stampScope: 'page-1',
-    createdAt: '2026-11-25T09:00:00Z',
+    createdAt: '2026-11-25T12:00:00Z',
     createdBy: 'Rafael D. Mendoza',
     personInCharge: 'Atty. Paolo G. Reyes',
     custodyLogs: [],
@@ -85,11 +87,108 @@ test('assignDocumentPersonInCharge updates person in charge without mutating inp
   assert.throws(() => assignDocumentPersonInCharge(sampleDocs[0], '   '));
 });
 
-test('filterDocumentsByQuery matches title, tracking ID, signatory, and person in charge', () => {
-  assert.equal(filterDocumentsByQuery(sampleDocs, '8F92A').length, 1);
-  assert.equal(filterDocumentsByQuery(sampleDocs, 'Supplemental').length, 1);
-  assert.equal(filterDocumentsByQuery(sampleDocs, 'Ramon C. Villanueva').length, 1);
-  assert.equal(filterDocumentsByQuery(sampleDocs, 'Paolo G. Reyes').length, 1);
-  assert.equal(filterDocumentsByQuery(sampleDocs, '', 'DRAFT_STAMPED').length, 1);
-  assert.equal(filterDocumentsByQuery(sampleDocs, 'nonexistent').length, 0);
+test('filterDocumentsByQuery matches title, tracking ID, signatory, person in charge, payee, and OVERDUE/HARDCOPY filters', () => {
+  const now = Date.parse('2026-11-30T09:00:00Z');
+  const docsWithHardcopy: DocumentRecord[] = [
+    ...sampleDocs,
+    {
+      id: 'd3',
+      trackingId: 'DOC-2026-V742H',
+      trackingTrack: 'HARDCOPY_PHYSICAL',
+      title: 'Obligation Voucher — IT Maintenance',
+      referenceNumber: 'OBR-2026-410',
+      documentType: 'Obligation Voucher (ObR/ORS)',
+      designatedSignatory: 'Budget Officer III',
+      issuingOffice: 'Accounting Unit',
+      payee: 'Northstar Systems Corp.',
+      amount: 'PHP 120,000.00',
+      slaHours: 72,
+      privacyMode: 'PUBLIC',
+      status: 'HARDCOPY_ACTIVE',
+      stampPosition: 'bottom-right',
+      stampScope: 'page-1',
+      createdAt: '2026-11-26T12:00:00Z',
+      createdBy: 'Records Encoder',
+      custodyLogs: [],
+    },
+  ];
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, '8F92A').length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, 'Supplemental').length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, 'DOC-2026 MOOE').length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, 'Ramon C. Villanueva').length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, 'Paolo G. Reyes').length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, 'Northstar').length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, '', 'DRAFT_STAMPED', now).length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, '', 'HARDCOPY_ACTIVE', now).length, 1);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, '', 'OVERDUE', now).length, 3);
+  assert.equal(filterDocumentsByQuery(docsWithHardcopy, 'nonexistent').length, 0);
+});
+
+test('filterDocumentsByQuery supports date range filtering by fromDate and toDate', () => {
+  const now = Date.parse('2026-11-30T09:00:00Z');
+  const docsWithDates: DocumentRecord[] = [
+    ...sampleDocs,
+    {
+      ...sampleDocs[0],
+      id: 'd3',
+      trackingId: 'DOC-2026-9M44K',
+      title: 'Procurement SLA Advisory',
+      createdAt: '2026-11-27T12:00:00Z',
+    },
+  ];
+
+  // From Nov 25 onwards -> d2 (Nov 25) + d3 (Nov 27)
+  assert.equal(
+    filterDocumentsByQuery(docsWithDates, '', 'ALL', now, {
+      fromDate: '2026-11-25',
+    }).length,
+    2
+  );
+
+  // Up to Nov 24 -> d1 (Nov 24)
+  assert.equal(
+    filterDocumentsByQuery(docsWithDates, '', 'ALL', now, {
+      toDate: '2026-11-24',
+    }).length,
+    1
+  );
+
+  // Bounded range Nov 25..Nov 26 combined with Title query
+  const bounded = filterDocumentsByQuery(docsWithDates, 'MOOE', 'ALL', now, {
+    fromDate: '2026-11-25',
+    toDate: '2026-11-26',
+  });
+  assert.equal(bounded.length, 1);
+  assert.equal(bounded[0].trackingId, 'DOC-2026-3K71P');
+
+  // Inverted range yields empty results
+  assert.equal(
+    matchesDocumentDateRange(docsWithDates[0], {
+      fromDate: '2026-11-28',
+      toDate: '2026-11-24',
+    }),
+    false
+  );
+});
+
+test('getAccessibleDocumentsForUser respects Whole-Agency transparency rules', () => {
+  const doc3: DocumentRecord = { ...sampleDocs[0], id: 'd3', trackingId: 'DOC-2026-9M44K' };
+  const all = [sampleDocs[0], sampleDocs[1], doc3];
+  const split = { incoming: [sampleDocs[0]], originated: [sampleDocs[1]] };
+
+  // SUPER_ADMIN always sees all documents globally
+  assert.equal(
+    getAccessibleDocumentsForUser(all, { role: 'SUPER_ADMIN' }, 'WHOLE_AGENCY', split, false).length,
+    3
+  );
+  // STAFF with transparency enabled sees all documents globally
+  assert.equal(
+    getAccessibleDocumentsForUser(all, { role: 'STAFF' }, 'WHOLE_AGENCY', split, true).length,
+    3
+  );
+  // STAFF with transparency disabled sees only incoming + originated union
+  assert.equal(
+    getAccessibleDocumentsForUser(all, { role: 'STAFF' }, 'WHOLE_AGENCY', split, false).length,
+    2
+  );
 });

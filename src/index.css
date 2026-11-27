@@ -19,3 +19,39 @@
     font-family: var(--font-display);
   }
 }
+
+@media print {
+  @page {
+    margin: 10mm;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  body:not(.printing-report) .print-sticker-area,
+  body:not(.printing-report) .print-sticker-area * {
+    visibility: visible !important;
+  }
+  body:not(.printing-report) .print-sticker-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 16px;
+    background: #ffffff !important;
+  }
+  body.printing-report .print-report-area,
+  body.printing-report .print-report-area * {
+    visibility: visible !important;
+  }
+  body.printing-report .print-report-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 8px;
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

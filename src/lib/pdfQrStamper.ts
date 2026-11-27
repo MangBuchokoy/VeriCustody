@@ -126,6 +126,14 @@ export async function stampQrFooterOnPdf(
         font: fontBold,
         color: rgb(0.71, 0.33, 0.04),
       });
+    } else if (options.privacyMode === 'AGENCY_INTERNAL') {
+      page.drawText('Access: Agency Internal Only', {
+        x: textX,
+        y: topY - 12,
+        size: 7.5,
+        font: fontBold,
+        color: rgb(0.12, 0.25, 0.69),
+      });
     } else {
       page.drawText('Access: Public Verification', {
         x: textX,
