@@ -121,6 +121,12 @@ VeriCustody solves both adoption and auditability:
 3. Click **Append Custody Entry**.
 4. **If a clerical typo occurs:** Past custody logs are cryptographically immutable and **cannot be edited or deleted** to protect COA audit integrity. Click **Add Correction Note** on the affected entry to append a formal corrective entry referencing the original Log ID.
 
+![VeriCustody Document Registry — Global Search, Date Range, Split Queues & SLA Alerts](docs/images/staff-portal.png)
+*Document Registry (`#/dashboard`): Whole-Agency split queues, Global Document Search with Date Range filters, R.A. 11032 overdue alerts, and Hardcopy Track badges.*
+
+![VeriCustody Document Workspace — 5-Stage Lifecycle, QR Seal & Division Turnaround](docs/images/document-workspace.png)
+*Document Workspace (`#/dashboard/documents/[id]`): 5-stage progress tracker, Stage 2 QR seal stamp, Revision History linkback, and per-division dwell-time bar.*
+
 ---
 
 ### SOP 2 — Authorized Signatory (PNPKI Signing Rule)
@@ -160,6 +166,10 @@ VeriCustody solves both adoption and auditability:
    - Click **Mark Parent Superseded & Issue Revision**.
 4. VeriCustody atomically transitions the old version to `SUPERSEDED` (recording `superseded_by_id` and timestamp) and opens the new active `-R1` workspace for fresh QR stamping and PNPKI signing.
 5. **Outdated Paper Protection:** If a recipient later scans the QR code on an outdated printed copy, `#/verify/[old_id]` displays a high-visibility amber **Outdated Paper / Superseded Version** banner (`"Superseded by Revision [N] on [Date]"`) with a one-tap **View Active Revision** button redirecting straight to the latest version. Active revisions also display a **Revision History** link back to prior superseded versions.
+
+<img src="docs/images/staff-quicklog-mobile.png" alt="Mobile Staff Quick-Log Drawer and Outdated Paper Superseded Warning Banner" width="380" />
+
+*Mobile QR Scan (`#/verify/DOC-2026-8F92A`): Logged-in **Staff Quick-Log** drawer paired with the amber **Outdated Paper / Superseded Version** redirect banner.*
 
 ---
 
@@ -201,6 +211,12 @@ When the `SUPER_ADMIN` activates **Whole-Agency Mode**, internal routing uses a 
    - **Download CSV (Excel-Ready):** Downloads a UTF-8 BOM, formula-safe `.csv` ledger (automatically omitting confidential PIN codes) with **Division Dwell-Time Breakdown** in Whole-Agency Mode.
    - **Printable / PDF Audit Report:** Opens an A4 landscape audit preview modal complete with KPI summary boxes, turnaround metrics, flattened custody histories, and a **Print / Save as PDF** button.
 
+![Admin Access, System Architecture Mode & Interactive Agency Organizational Chart](docs/images/admin-console.png)
+*Admin & Directory (`#/dashboard/admin`): `SUPER_ADMIN` System Architecture switcher (`Single-Office` ↔ `Whole-Agency`) and interactive Organizational Chart with live division health dots.*
+
+![Bottleneck Analytics & Dwell-Time Telemetry](docs/images/bottleneck-analytics.png)
+*Bottleneck Analytics (`#/dashboard/analytics`): Executive KPIs, Average Dwell Time by Division chart, Top 5 Stalled Documents Watchlist, and Division Performance Matrix.*
+
 ---
 
 ### SOP 7 — External Recipients, Executives & Auditors (Zero-Login Verification)
@@ -213,6 +229,10 @@ When the `SUPER_ADMIN` activates **Whole-Agency Mode**, internal routing uses a 
    - Check the top of the page for any amber **Outdated Paper / Superseded Version** warning; if present, tap **View Active Revision** to jump to the latest approved version.
 4. Expand **Cryptographic & Audit Details** if auditing certificate serial numbers, GovCA issuer details, `/ByteRange` verification, or SHA-256 document digests.
 5. Tap **Download Original Signed PDF** to save the authentic signed file for offline inspection in Adobe Reader, and scroll down to review the **Chain of Custody Timeline** (including attached receiving logbook photo proofs).
+
+<img src="docs/images/public-verify-mobile.png" alt="Mobile Public QR Verification Result Card" width="380" />
+
+*Zero-Login Public QR Verification (`#/verify/DOC-2026-8F92A-R1`): Verified PNPKI digital signature status, signatory attribution, revision linkback, and offline PDF download.*
 
 ---
 
@@ -237,6 +257,9 @@ The sign-in screen provides **One-Click Multi-Division Demo Login** buttons for 
 | **`ADMIN` (Unit Admin)** | `head.fbd@office.gov.ph` | `FBD` | Finance & Budget Division | Read-only agency directory, manages `STAFF` accounts & documents within `FBD`, Bottleneck Analytics, receipt acknowledgment |
 | **`STAFF` (Unit Clerk)** | `records@office.gov.ph` | `RCU` | Records & Communications Unit | Registers drafts/hardcopies, stamps QR PDFs/stickers, verifies signed PDFs, logs custody handoffs, issues revisions |
 | **`STAFF` (Unit Clerk)** | `clerk.od@office.gov.ph` | `OD` | Office of the Director | Registers drafts, logs handoffs, acknowledges incoming receipts for `OD` (`DOC-2026-9M44K`) |
+
+![VeriCustody Staff Sign In — Recognized Email & One-Click Multi-Division Demo Logins](docs/images/login-screen.png)
+*Staff Sign-In (`#/login`): Recognized-email authentication with OTP challenge and 4-tier Multi-Division Demo Login cards.*
 
 ### Pre-Seeded Sample Documents & Verification Routes
 
